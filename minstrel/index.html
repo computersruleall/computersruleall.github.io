@@ -1,0 +1,2104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Minstrel — MIDI to Score converter</title>
+<style>
+:root {
+  --bg: #15171c; --panel: #1e2128; --panel2: #262a33; --line: #343945;
+  --text: #e4e7ec; --muted: #9aa3b2; --accent: #7cc4a4; --accent2: #5aa7d8;
+  --warn: #e6b450; --bad: #e57373; --good: #7cc47e;
+  --mono: ui-monospace, "Cascadia Mono", Consolas, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: light) {
+  :root { --bg: #f4f5f7; --panel: #ffffff; --panel2: #eef0f3; --line: #d5d9e0;
+          --text: #1d2330; --muted: #5d6676; --accent: #2f8a64; --accent2: #2c6fa3;
+          --warn: #9a6a00; --bad: #b3261e; --good: #2e7d32; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text);
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+header { padding: 18px 24px 6px; max-width: 1280px; margin: 0 auto; }
+h1 { font-size: 22px; margin: 0 0 4px; font-weight: 650; }
+h1 span { color: var(--accent); }
+h2 { font-size: 15px; margin: 0 0 10px; font-weight: 600; }
+.sub { color: var(--muted); margin: 0; }
+main { max-width: 1280px; margin: 0 auto; padding: 8px 24px 40px; display: grid; gap: 14px; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+#drop { border: 2px dashed var(--line); border-radius: 10px; padding: 18px; text-align: center; cursor: pointer;
+  color: var(--muted); transition: border-color .15s, background .15s; }
+#drop.over { border-color: var(--accent); background: var(--panel2); }
+#drop b { color: var(--text); }
+#fileinfo { margin-top: 8px; color: var(--muted); font-size: 13px; }
+.opts { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px 18px; }
+.opt { display: flex; flex-direction: column; gap: 4px; }
+.opt > label.h { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.opt .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+input[type=text], input[type=number], select { background: var(--panel2); color: var(--text); border: 1px solid var(--line);
+  border-radius: 6px; padding: 5px 7px; font: inherit; }
+input[type=number] { width: 64px; }
+input[type=checkbox], input[type=radio] { accent-color: var(--accent); }
+button { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px;
+  padding: 6px 12px; font: inherit; cursor: pointer; }
+button:hover { border-color: var(--accent); }
+button.primary { background: var(--accent); color: #0d1a14; border-color: var(--accent); font-weight: 600; }
+button:disabled { opacity: .5; cursor: default; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th { text-align: left; font-weight: 600; color: var(--muted); font-size: 12px; border-bottom: 1px solid var(--line); padding: 4px 6px; }
+td { border-bottom: 1px solid var(--line); padding: 4px 6px; vertical-align: middle; }
+tr.off td { opacity: .45; }
+/* track activity in the preview: --hit goes 1 -> 0 after each note */
+#tracks tbody tr { --hit: 0; }
+#tracks tbody tr > td { background: color-mix(in srgb, var(--accent) calc(var(--hit) * 28%), transparent); }
+#tracks tbody tr > td:first-child { box-shadow: inset calc(var(--hit) * 4px) 0 0 var(--accent); }
+.cardhead { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.cardhead h2 { margin-bottom: 0; }
+.cardhead + * { margin-top: 10px; }
+button.toggle[aria-pressed=true] { border-color: var(--accent); color: var(--accent); }
+td.num { font-variant-numeric: tabular-nums; }
+td input[type=text] { width: 140px; }
+.tablewrap { overflow-x: auto; }
+.cols { display: grid; grid-template-columns: 1.3fr 1fr; gap: 14px; }
+@media (max-width: 900px) { .cols { grid-template-columns: 1fr; } }
+#warn ul { margin: 0; padding-left: 18px; }
+#warn li { margin: 2px 0; }
+.w { color: var(--warn); } .bad { color: var(--bad); } .ok { color: var(--good); } .muted { color: var(--muted); }
+.stats { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-bottom: 8px; }
+.stat b { font-size: 16px; display: block; font-variant-numeric: tabular-nums; }
+.stat span { color: var(--muted); font-size: 12px; }
+#out { width: 100%; min-height: 320px; resize: vertical; background: var(--panel2); color: var(--text);
+  border: 1px solid var(--line); border-radius: 8px; padding: 10px; font: 12.5px/1.5 var(--mono); white-space: pre; }
+.btns { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 8px; }
+#status { color: var(--muted); font-size: 13px; }
+#pos { font-variant-numeric: tabular-nums; color: var(--muted); }
+#seek { width: 100%; margin-top: 10px; accent-color: var(--accent); }
+.sounds { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 6px 0; }
+.small { font-size: 12px; }
+.tvol { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.tvol input { width: 90px; accent-color: var(--accent); }
+.tvol span { min-width: 3.2em; font-variant-numeric: tabular-nums; color: var(--muted); }
+.vol { display: flex; align-items: center; gap: 8px; margin-left: auto; color: var(--muted); font-size: 13px; }
+.vol input { width: 120px; accent-color: var(--accent); }
+.vol span { min-width: 3.5em; font-variant-numeric: tabular-nums; }
+.help p, .help li { color: var(--muted); }
+.help code, .opt code { font-family: var(--mono); font-size: 12px; background: var(--panel2); padding: 0 4px; border-radius: 4px; color: var(--text); }
+details summary { cursor: pointer; font-weight: 600; }
+#dbg { font: 12px/1.4 var(--mono); white-space: pre-wrap; max-height: 300px; overflow: auto; background: var(--panel2); padding: 8px; border-radius: 6px; }
+.hide { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+  <h1><span>Minstrel</span> — MIDI to Score converter</h1>
+  <p class="sub">Turns a MIDI file into Minstrel Score (<code>.mns</code>) text for the in-game instrument plugin. Everything runs in this page; nothing is uploaded.</p>
+</header>
+<main>
+  <section class="card">
+    <div id="drop" tabindex="0"><b>Drop a .mid file here</b> or click to choose one
+      <input type="file" id="file" accept=".mid,.midi,audio/midi,audio/x-midi" class="hide"></div>
+    <div id="fileinfo">No file loaded.</div>
+  </section>
+
+  <section class="card">
+    <h2>Options</h2>
+    <div class="opts">
+      <div class="opt"><label class="h" for="title">Title</label><input type="text" id="title" placeholder="from file name"></div>
+      <div class="opt"><label class="h">Output mode</label>
+        <div class="row">
+          <label><input type="radio" name="mode" value="one" checked> One instrument</label>
+          <label><input type="radio" name="mode" value="split"> Split tracks</label>
+        </div>
+        <div class="row" id="oneOpts">
+          <label><input type="checkbox" id="keepDrums" checked> keep drums</label>
+          <label>fold/preview as <select id="mergedInst"></select></label>
+        </div>
+      </div>
+      <div class="opt"><label class="h">Sounds</label>
+        <div class="row"><label title="Each track can still be set to either in the Tracks table. Players who decline the Minstrel pack hear the vanilla twin."><input type="checkbox" id="preferCustom" checked> Minstrel custom instruments (switches every track)</label></div>
+      </div>
+      <div class="opt"><label class="h" for="grid">Quantize grid</label>
+        <div class="row"><select id="grid">
+          <option value="auto">Auto</option><option value="8">1/8</option><option value="16">1/16</option>
+          <option value="32">1/32</option><option value="16t">1/16 triplet</option><option value="32t">1/32 + triplets</option>
+        </select><span id="gridInfo" class="muted"></span></div>
+      </div>
+      <div class="opt"><label class="h">Velocity</label>
+        <label><input type="checkbox" id="vel" checked> include <code>{vel N}</code> (when it changes by 8 or more)</label>
+        <label title="Arrangers set each part's level with channel volume (CC7) and expression (CC11), including fades. With this on, those levels are folded into the notes' velocity, so the score keeps the file's own mix; the track Volume sliders apply on top."><input type="checkbox" id="ccMix" checked> use the file's channel volume &amp; expression (CC7/CC11)</label>
+        <label title="Arrangers place parts left and right with pan (CC10). With this on, each track starts at the file's pan; the Pan sliders in the track table override it. Players hear panning from jukeboxes in radio mode."><input type="checkbox" id="ccPan" checked> use the file's panning (CC10)</label>
+        <label title="Raises every note by the same amount so the song's loudest note reaches velocity 127. The balance between parts stays as the file has it."><input type="checkbox" id="normalize" checked> normalize the song (loudest note → 127)</label>
+        <label title="Finds stretches (judged over 4 seconds) that are more than 3 dB quieter than the song's typical level and raises their velocities smoothly, by up to 9 dB, so quiet intros and breakdowns stay audible at low game volume. Loud parts are not touched. The Report lists every lift."><input type="checkbox" id="quietFloor" checked> lift quiet stretches (quiet floor)</label></div>
+      <div class="opt"><label class="h" for="maxChord">Max chord size per track</label>
+        <select id="maxChord"><option value="0">Unlimited</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>8</option></select></div>
+      <div class="opt"><label class="h" for="policy">Range policy</label>
+        <select id="policy">
+          <option value="fold">Fold into the instrument window</option>
+          <option value="ext" selected>Extended pack (4 octaves down, 2 up)</option>
+          <option value="keep">Keep as-is</option>
+        </select></div>
+      <div class="opt"><label class="h">Structure</label>
+        <label><input type="checkbox" id="compress" checked> Compress repeats (<code>|: :|xN</code> and phrases)</label>
+        <label><input type="checkbox" id="splitBars"> Split notes at bar lines (note + rest, inaudible)</label></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="cardhead"><h2>Tracks</h2>
+      <button id="hlToggle" class="toggle" type="button" aria-pressed="true" title="Light up each track's row when it plays a note in the preview">Highlight playing tracks: on</button></div>
+    <div class="tablewrap"><table id="tracks">
+      <thead><tr><th>Use</th><th>Name</th><th>GM program</th><th>Notes</th><th>Range</th><th>Instrument</th><th>Transpose</th><th>Volume</th><th>Pan</th><th>Solo</th><th>Mute</th></tr></thead>
+      <tbody><tr><td colspan="11" class="muted">Load a MIDI file to see its tracks.</td></tr></tbody>
+    </table></div>
+  </section>
+
+  <div class="cols">
+    <section class="card" id="warn"><h2>Report</h2><div id="stats" class="stats"></div><ul id="warnList"><li class="muted">Nothing converted yet.</li></ul></section>
+    <section class="card"><h2>Preview</h2>
+      <p class="muted" style="margin-top:0">Plays the converted result with the sounds players hear in-game, picked, pitched and balanced the way the plugin does it: the Minstrel instruments by default, or the vanilla note blocks. Solo/Mute in the track table apply. Drag the bar to jump; changes apply while it plays.</p>
+      <div class="sounds"><span id="sndStatus" class="muted">Loading sounds...</span>
+        <button id="sndPick" type="button">Load game sounds...</button>
+        <input type="file" id="sndDir" webkitdirectory multiple hidden>
+        <label>hear it as <select id="sndMode">
+          <option value="synth" selected>a player with the Minstrel pack</option>
+          <option value="pack">a player with only the octave pack (custom tracks play vanilla)</option>
+          <option value="vanilla">a player with no packs</option></select></label></div>
+      <p class="muted small" id="sndHelp" hidden>The vanilla sounds come from your own Minecraft install (they can't be downloaded here). Click <b>Load game sounds</b> and pick the game's <code>assets</code> folder: <code>%APPDATA%\.minecraft\assets</code> for the official launcher, <code>%USERPROFILE%\.lunarclient\shared\assets</code> for Lunar. Only the 16 note-block sounds are read, and they stay in this browser.</p>
+      <div class="btns"><button id="play" class="primary" disabled>Play</button><button id="stop" disabled>Stop</button><span id="pos"></span>
+        <label class="vol">Volume <input type="range" id="vol" min="0" max="100" step="1" value="70" aria-label="Preview volume"><span id="volVal">70%</span></label></div>
+      <input type="range" id="seek" min="0" max="0" step="0.1" value="0" disabled aria-label="Song position">
+    </section>
+  </div>
+
+  <section class="card">
+    <h2>Score</h2>
+    <textarea id="out" spellcheck="false" readonly placeholder="The .mns text appears here."></textarea>
+    <div class="btns">
+      <button id="copy" disabled>Copy text</button><button id="dl" disabled>Download .mns</button><button id="share" disabled>Copy share code</button>
+      <span id="status"></span>
+    </div>
+  </section>
+
+  <section class="card help">
+    <h2>How it works</h2>
+    <ul>
+      <li><b>One instrument:</b> every included melodic track is merged into one track <code>track main</code> with no instrument, so it plays on whatever instrument the performer holds. Notes that start together become chords <code>[C4 E G]</code>. Drum tracks stay a separate <code>track drums drums</code> unless you untick <i>keep drums</i>. "Fold/preview as" picks the window used for folding and for the preview.</li>
+      <li><b>Split tracks:</b> one <code>track name instrument</code> per included MIDI track (or channel). Note-block sounds do not sustain, so overlapping notes in one track are written as chords at each onset; each event lasts until the next onset (at most its real length), with rests for gaps.</li>
+      <li><b>Range:</b> each vanilla instrument reaches 2 octaves. <i>Fold</i> moves notes by octaves into that window. <i>Extended pack</i> keeps real pitches for servers using the extended-octave pack. <i>Keep as-is</i> writes the real pitches and lets the plugin decide (the preview folds them, as the plugin does without the pack).</li>
+      <li><b>Notes closer than 50 ms</b> in one track land on the same server tick and sound together in-game.</li>
+      <li><b>Share code:</b> <code>MNS1:</code> + compressed text; the plugin accepts it anywhere it accepts score text.</li>
+    </ul>
+    <details><summary>Debug</summary>
+      <p>Round-trip self-test: parses the emitted text with a small implementation of the format rules and compares onsets, pitches, velocities and the tempo map with the converter's internal model. Also callable as <code>selfTest()</code> in the console.</p>
+      <button id="runTest">Run self-test</button>
+      <pre id="dbg"></pre>
+    </details>
+  </section>
+</main>
+
+<script>
+'use strict';
+// =====================================================================
+// Constants
+// =====================================================================
+const GM = ['Acoustic Grand Piano','Bright Acoustic Piano','Electric Grand Piano','Honky-tonk Piano','Electric Piano 1','Electric Piano 2','Harpsichord','Clavinet',
+'Celesta','Glockenspiel','Music Box','Vibraphone','Marimba','Xylophone','Tubular Bells','Dulcimer',
+'Drawbar Organ','Percussive Organ','Rock Organ','Church Organ','Reed Organ','Accordion','Harmonica','Tango Accordion',
+'Acoustic Guitar (nylon)','Acoustic Guitar (steel)','Electric Guitar (jazz)','Electric Guitar (clean)','Electric Guitar (muted)','Overdriven Guitar','Distortion Guitar','Guitar Harmonics',
+'Acoustic Bass','Electric Bass (finger)','Electric Bass (pick)','Fretless Bass','Slap Bass 1','Slap Bass 2','Synth Bass 1','Synth Bass 2',
+'Violin','Viola','Cello','Contrabass','Tremolo Strings','Pizzicato Strings','Orchestral Harp','Timpani',
+'String Ensemble 1','String Ensemble 2','Synth Strings 1','Synth Strings 2','Choir Aahs','Voice Oohs','Synth Voice','Orchestra Hit',
+'Trumpet','Trombone','Tuba','Muted Trumpet','French Horn','Brass Section','Synth Brass 1','Synth Brass 2',
+'Soprano Sax','Alto Sax','Tenor Sax','Baritone Sax','Oboe','English Horn','Bassoon','Clarinet',
+'Piccolo','Flute','Recorder','Pan Flute','Blown Bottle','Shakuhachi','Whistle','Ocarina',
+'Lead 1 (square)','Lead 2 (sawtooth)','Lead 3 (calliope)','Lead 4 (chiff)','Lead 5 (charang)','Lead 6 (voice)','Lead 7 (fifths)','Lead 8 (bass + lead)',
+'Pad 1 (new age)','Pad 2 (warm)','Pad 3 (polysynth)','Pad 4 (choir)','Pad 5 (bowed)','Pad 6 (metallic)','Pad 7 (halo)','Pad 8 (sweep)',
+'FX 1 (rain)','FX 2 (soundtrack)','FX 3 (crystal)','FX 4 (atmosphere)','FX 5 (brightness)','FX 6 (goblins)','FX 7 (echoes)','FX 8 (sci-fi)',
+'Sitar','Banjo','Shamisen','Koto','Kalimba','Bagpipe','Fiddle','Shanai',
+'Tinkle Bell','Agogo','Steel Drums','Woodblock','Taiko Drum','Melodic Tom','Synth Drum','Reverse Cymbal',
+'Guitar Fret Noise','Breath Noise','Seashore','Bird Tweet','Telephone Ring','Helicopter','Applause','Gunshot'];
+
+const INSTRUMENTS = { harp:[54,78], bass:[30,54], guitar:[42,66], flute:[66,90], bell:[78,102], chime:[78,102],
+  xylophone:[78,102], iron_xylophone:[54,78], cow_bell:[66,90], didgeridoo:[30,54], bit:[54,78], banjo:[54,78],
+  pling:[54,78], drums:null };
+// Minstrel's custom (synth) twins: custom_harp ... custom_drums. Recordings every 6 semitones from MIDI 24 to 108
+// (tools/render-synth.py), so notes 21-111 play unfolded. Players without the pack hear the vanilla twin.
+const SYNTH_STEP = 6, SYNTH_LOW = 24, SYNTH_HIGH = 108, CUSTOM_RANGE = [21, 111];
+const VANILLA_IDS = Object.keys(INSTRUMENTS);
+for (const k of VANILLA_IDS) INSTRUMENTS['custom_' + k] = k === 'drums' ? null : CUSTOM_RANGE;
+const isDrumInst = i => i === 'drums' || i === 'custom_drums';
+const isCustom = i => !!i && i.startsWith('custom_');
+const baseInst = i => isCustom(i) ? i.slice(7) : i;
+const toCustom = (i, on) => on ? 'custom_' + baseInst(i) : baseInst(i);
+const instLabel = i => baseInst(i) + (isCustom(i) ? ' (custom)' : ' (vanilla)');
+const MELODIC = Object.keys(INSTRUMENTS).filter(k => !isDrumInst(k));
+/** Fills an instrument <select>: custom sounds first, then vanilla. */
+function fillInstSelect(sel, withDrums) {
+  sel.innerHTML = '';
+  for (const [label, custom] of [['Minstrel custom', true], ['Vanilla note blocks', false]]) {
+    const g = document.createElement('optgroup'); g.label = label;
+    for (const k of VANILLA_IDS) {
+      if (!withDrums && k === 'drums') continue;
+      const op = document.createElement('option'); op.value = toCustom(k, custom); op.textContent = instLabel(op.value); g.appendChild(op);
+    }
+    sel.appendChild(g);
+  }
+}
+const DRUM_NAMES = ['kick','snare','rim','clap','hat','phat','ohat','tom1','tom2','tom3','crash','ride','cowbell','tamb','click'];
+const NOTE_NAMES = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+const DRUM_MAP = {27:'click',28:'clap',29:'click',30:'click',31:'click',32:'click',33:'click',34:'click',35:'kick',36:'kick',
+  37:'rim',38:'snare',39:'clap',40:'snare',41:'tom1',42:'hat',43:'tom1',44:'phat',45:'tom1',46:'ohat',47:'tom2',48:'tom2',
+  49:'crash',50:'tom3',51:'ride',52:'crash',53:'ride',54:'tamb',55:'crash',56:'cowbell',57:'crash',58:'click',59:'ride',
+  60:'tom3',61:'tom2',62:'tom3',63:'tom2',64:'tom1',65:'tom2',66:'tom1',67:'cowbell',68:'cowbell',69:'tamb',70:'hat',
+  71:'click',72:'click',73:'hat',74:'hat',75:'click',76:'click',77:'click',78:'rim',79:'rim',80:'hat',81:'ohat',82:'hat',
+  83:'tamb',84:'crash',85:'click',86:'tom1',87:'kick'};
+const gmDrum = n => DRUM_MAP[n] || 'hat';
+
+function programToInst(p) {
+  if (p <= 3) return 'harp';
+  if (p <= 5) return 'pling';               // e-pianos
+  if (p <= 7) return 'harp';                // harpsichord, clavinet
+  if (p <= 10) return 'bell';               // celesta, glockenspiel, music box
+  if (p === 11) return 'iron_xylophone';    // vibraphone
+  if (p <= 13) return 'xylophone';          // marimba, xylophone
+  if (p === 14) return 'chime';             // tubular bells
+  if (p === 15) return 'harp';              // dulcimer
+  if (p <= 23) return 'pling';              // organs
+  if (p <= 31) return 'guitar';
+  if (p <= 39) return 'bass';
+  if (p <= 46) return 'harp';               // strings
+  if (p === 47) return 'bass';              // timpani
+  if (p <= 55) return 'harp';               // ensemble
+  if (p === 58) return 'didgeridoo';        // tuba
+  if (p <= 79) return 'flute';              // brass, reed, pipe
+  if (p <= 87) return 'bit';                // synth lead
+  if (p <= 103) return 'pling';             // pads, synth fx
+  if (p <= 107) return 'banjo';             // sitar, banjo, shamisen, koto
+  if (p === 108) return 'iron_xylophone';   // kalimba
+  if (p === 109 || p === 111) return 'flute';
+  if (p === 110) return 'harp';             // fiddle
+  if (p === 112) return 'bell';
+  if (p === 113) return 'cow_bell';
+  if (p === 114) return 'iron_xylophone';
+  if (p === 115) return 'xylophone';
+  if (p <= 118) return 'bass';
+  if (p === 119) return 'pling';
+  return 'harp';
+}
+
+const GRIDS = {
+  '8':   { key:'8',   label:'1/8',             divs:[2],    L:2 },
+  '16':  { key:'16',  label:'1/16',            divs:[4],    L:4 },
+  '32':  { key:'32',  label:'1/32',            divs:[8],    L:8 },
+  '16t': { key:'16t', label:'1/16 triplet',    divs:[6],    L:6 },
+  '32t': { key:'32t', label:'1/32 + triplets', divs:[8,12], L:24 },
+  '16+t': { key:'16+t', label:'1/16 + triplets', divs:[4,6], L:12 },   // used by Auto only
+};
+
+const noteName = p => NOTE_NAMES[p % 12] + (Math.floor(p / 12) - 1);
+const fmtNum = x => String(Math.round(x * 100) / 100);
+const round2 = x => Math.round(x * 100) / 100;
+const gcd = (a, b) => { a = Math.abs(a); b = Math.abs(b); while (b) { [a, b] = [b, a % b]; } return a; };
+const fmtTime = ms => { const s = Math.round(ms / 1000); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+
+// =====================================================================
+// Standard MIDI File parser
+// =====================================================================
+/**
+ * MIDI text has no declared encoding. Most files are ASCII or UTF-8, but files made on Chinese / Japanese / Taiwanese
+ * Windows use that system's code page (GBK, Shift-JIS, Big5). The whole file is decoded with one encoding: the
+ * first that reads every text in it without errors and scores best (common CJK characters and kana count for it,
+ * half-width katakana and rare symbols against, which is what the wrong East Asian code page tends to produce).
+ */
+const TEXT_ENCODINGS = ['gbk', 'shift_jis', 'big5'];
+function pickEncoding(texts) {
+  const utf8 = new TextDecoder('utf-8', { fatal: true });
+  try { for (const b of texts) utf8.decode(b); return 'utf-8'; } catch (e) {}
+  let best = null, bestScore = -Infinity;
+  for (const enc of TEXT_ENCODINGS) {
+    let dec; try { dec = new TextDecoder(enc, { fatal: true }); } catch (e) { continue; }
+    let score = 0, ok = true;
+    for (const b of texts) {
+      let str; try { str = dec.decode(b); } catch (e) { ok = false; break; }
+      for (const ch of str) {
+        const c = ch.codePointAt(0);
+        if (c < 0x80) continue;
+        if (c >= 0x4E00 && c <= 0x9FFF) score += 2;            // CJK ideographs
+        else if (c >= 0x3040 && c <= 0x30FF) score += 2;       // hiragana / katakana
+        else if (c >= 0x3000 && c <= 0x303F || c >= 0xFF01 && c <= 0xFF5E) score += 1; // CJK punctuation, full-width
+        else if (c >= 0xFF61 && c <= 0xFF9F) score -= 3;       // half-width katakana: Shift-JIS misreading GBK
+        else score -= 2;                                        // anything else non-ASCII is a poor sign
+      }
+    }
+    if (ok && score > bestScore) { best = enc; bestScore = score; }
+  }
+  return best || 'latin1';
+}
+function decodeText(bytes, enc) {
+  if (enc !== 'latin1') { try { return new TextDecoder(enc).decode(bytes); } catch (e) {} }
+  let s = ''; for (const b of bytes) s += String.fromCharCode(b); return s;
+}
+
+function parseMidi(buf) {
+  const u8 = new Uint8Array(buf);
+  const dv = new DataView(buf);
+  let pos = 0;
+  const str4 = p => String.fromCharCode(u8[p], u8[p + 1], u8[p + 2], u8[p + 3]);
+  // tolerate RIFF-wrapped MIDI (RMID)
+  if (u8.length >= 20 && str4(0) === 'RIFF') { const i = indexOfStr(u8, 'MThd'); if (i >= 0) pos = i; }
+  if (u8.length < pos + 14 || str4(pos) !== 'MThd') throw new Error('Not a Standard MIDI File (no MThd header).');
+  const hlen = dv.getUint32(pos + 4);
+  const format = dv.getUint16(pos + 8), ntrk = dv.getUint16(pos + 10), div = dv.getUint16(pos + 12);
+  let ppq;
+  if (div & 0x8000) { const fps = 256 - (div >> 8); ppq = Math.max(1, Math.round(fps * (div & 0xff) / 2)); } // SMPTE: approx at 120 bpm
+  else ppq = div || 480;
+  pos += 8 + hlen;
+  const vlq = () => { let v = 0, b; do { b = u8[pos++]; v = v * 128 + (b & 0x7f); } while ((b & 0x80) && pos < u8.length); return v; };
+  const tracks = [], tempos = [], timeSigs = [], programs = [], ccs = [];
+  let seq = 0;
+  while (tracks.length < ntrk && pos + 8 <= u8.length) {
+    const id = str4(pos), len = dv.getUint32(pos + 4);
+    pos += 8;
+    const end = Math.min(pos + len, u8.length);
+    if (id !== 'MTrk') { pos = end; continue; }
+    const tr = { index: tracks.length, name: '', notes: [], endTick: 0 };
+    const open = new Map();
+    let tick = 0, status = 0;
+    const closeNote = (ch, p, t) => {
+      const k = ch * 128 + p, list = open.get(k);
+      if (list && list.length) { const on = list.shift(); tr.notes.push({ tick: on.tick, end: Math.max(t, on.tick), p, v: on.v, ch }); }
+    };
+    while (pos < end) {
+      tick += vlq();
+      if (pos >= end) break;
+      let b = u8[pos];
+      if (b === 0xFF) {
+        pos++; const type = u8[pos++]; const l = vlq(); const p0 = pos; pos += l;
+        if (type === 0x51 && l >= 3) { const us = (u8[p0] << 16) | (u8[p0 + 1] << 8) | u8[p0 + 2]; if (us > 0) tempos.push({ tick, bpm: 60000000 / us, ord: seq++ }); }
+        else if (type === 0x58 && l >= 2) timeSigs.push({ tick, n: u8[p0] || 4, d: Math.pow(2, u8[p0 + 1]), ord: seq++ });
+        else if (type === 0x03 && !tr.nameBytes) tr.nameBytes = u8.slice(p0, Math.min(p0 + l, end));
+        else if (type === 0x2F) { pos = end; }
+        continue;
+      }
+      if (b === 0xF0 || b === 0xF7) { pos++; const l = vlq(); pos += l; continue; }
+      if (b & 0x80) { status = b; pos++; }
+      else if (!status) { pos++; continue; }   // stray data byte
+      const hi = status >> 4, ch = status & 15;
+      const d1 = u8[pos++];
+      if (hi === 0x8 || hi === 0x9 || hi === 0xA || hi === 0xB || hi === 0xE) {
+        const d2 = u8[pos++];
+        if (hi === 0xB && (d1 === 7 || d1 === 11 || d1 === 10)) ccs.push({ tick, ch, cc: d1, val: d2, ord: seq++ });
+        if (hi === 0x9 && d2 > 0) {
+          const k = ch * 128 + d1; if (!open.has(k)) open.set(k, []);
+          open.get(k).push({ tick, v: d2 });
+        } else if (hi === 0x8 || hi === 0x9) closeNote(ch, d1, tick);
+      } else if (hi === 0xC) programs.push({ tick, ch, prog: d1, trk: tr.index });
+      // 0xD channel pressure: one data byte, ignored
+    }
+    for (const [k, list] of open) for (const on of list) tr.notes.push({ tick: on.tick, end: Math.max(tick, on.tick + 1), p: k % 128, v: on.v, ch: (k / 128) | 0 });
+    tr.endTick = tick;
+    pos = end;
+    tracks.push(tr);
+  }
+  const encoding = pickEncoding(tracks.filter(t => t.nameBytes).map(t => t.nameBytes));
+  for (const t of tracks) {
+    if (t.nameBytes) t.name = decodeText(t.nameBytes, encoding).replace(/\0/g, '').trim();
+    delete t.nameBytes;
+  }
+  return { format, ppq, tracks, tempos, timeSigs, programs, ccs, encoding };
+}
+function indexOfStr(u8, s) {
+  outer: for (let i = 0; i + s.length <= u8.length; i++) { for (let j = 0; j < s.length; j++) if (u8[i + j] !== s.charCodeAt(j)) continue outer; return i; }
+  return -1;
+}
+
+// One logical track per (MIDI track, channel). Format 0 thereby splits by channel.
+function buildLogical(M) {
+  const out = [];
+  for (const tr of M.tracks) {
+    const byCh = new Map();
+    for (const n of tr.notes) { if (!byCh.has(n.ch)) byCh.set(n.ch, []); byCh.get(n.ch).push(n); }
+    const multi = byCh.size > 1 || M.format === 0;
+    for (const [ch, notes] of [...byCh].sort((a, b) => a[0] - b[0])) {
+      notes.sort((a, b) => a.tick - b.tick || a.p - b.p);
+      const first = notes[0].tick;
+      let cands = M.programs.filter(pc => pc.ch === ch);
+      if (cands.some(pc => pc.trk === tr.index)) cands = cands.filter(pc => pc.trk === tr.index);
+      let best = null;
+      for (const pc of cands) if (pc.tick <= first && (!best || pc.tick >= best.tick)) best = pc;
+      if (!best && cands.length) best = cands[0];
+      const prog = best ? best.prog : 0;
+      let lo = 127, hi = 0;
+      for (const n of notes) { if (n.p < lo) lo = n.p; if (n.p > hi) hi = n.p; }
+      let name = tr.name || (M.format === 0 ? '' : 'Track ' + (tr.index + 1));
+      if (multi) name = (name ? name + ' ' : '') + '(ch ' + (ch + 1) + ')';
+      out.push({ id: out.length, name, ch, prog, isDrum: ch === 9, notes, lo, hi });
+    }
+  }
+  return out;
+}
+function defaultUi(t) {
+  return { include: true, name: sanitizeName(t.name) || ('track' + (t.id + 1)), inst: t.isDrum ? 'drums' : programToInst(t.prog), tr: 0, vol: 100, solo: false, mute: false };
+}
+// ---- Automatic instrument choice: track name, then GM program, then pitch range, then variety ----
+// Most specific first: "electric piano" before "piano", "bass guitar" before "guitar".
+const NAME_RULES = [
+  [/\be\.?\s*piano|elec[a-z.]*\s*piano|epiano|rhodes|wurli|エレピ/, 'pling'],
+  [/bassoon|ファゴット/, 'flute'],
+  [/bass|ベース|808|contrabass|コントラバス/, 'bass'],
+  [/tuba|チューバ|didg/, 'didgeridoo'],
+  [/cello|チェロ/, 'bass'],
+  [/guitar|gtr|gt\.|ギター/, 'guitar'],
+  [/banjo|sitar|koto|shamisen|琴|三味線|バンジョー/, 'banjo'],
+  [/glock|celest|music\s*box|musicbox|オルゴール|bell|ベル/, 'bell'],
+  [/chime|tubular|チャイム/, 'chime'],
+  [/vibe|vibraphone|ビブラフォン|kalimba/, 'iron_xylophone'],
+  [/xylo|marimba|マリンバ|木琴/, 'xylophone'],
+  [/cowbell|cow\s*bell|カウベル/, 'cow_bell'],
+  [/chip|8\s*bit|square|synth\s*lead|lead\s*synth|sawtooth/, 'bit'],
+  [/violin|viola|fiddle|バイオリン|ヴァイオリン|flute|whistle|recorder|piccolo|sax|trumpet|horn|brass|oboe|clarinet|bassoon|trombone|フルート|サックス|トランペット|vocal|voice|vox|melody|lead|ボーカル|メロ|歌/, 'flute'],
+  [/pad|organ|オルガン|synth|シンセ|strings?|ストリングス|choir|コーラス/, 'pling'],
+  [/piano|keys|keyboard|ピアノ|harp|ハープ|harpsi|clav/, 'harp'],
+];
+function nameToInst(name) {
+  const n = String(name || '').toLowerCase();
+  for (const [re, inst] of NAME_RULES) if (re.test(n)) return inst;
+  return null;
+}
+// Where to move a sound whose window misses most of the track's notes, keeping a similar character.
+const RANGE_ALTS = { harp: ['guitar', 'bass', 'bell'], pling: ['bass', 'bell', 'chime'], guitar: ['bass', 'harp'],
+  flute: ['harp', 'bell'], bit: ['bass', 'bell'], banjo: ['guitar', 'bass', 'bell'], bass: ['guitar', 'harp'],
+  didgeridoo: ['bass'], bell: ['iron_xylophone', 'harp'], chime: ['iron_xylophone', 'harp'],
+  xylophone: ['iron_xylophone'], iron_xylophone: ['xylophone', 'bass'], cow_bell: ['harp'] };
+// Similar sounds for telling apart two parts that would share one sound in the same register.
+const SIBLINGS = { harp: ['pling', 'banjo'], pling: ['harp', 'bit'], banjo: ['harp', 'guitar'], guitar: ['banjo', 'harp'],
+  flute: ['bit', 'pling'], bit: ['flute', 'pling'], bell: ['chime', 'xylophone'], chime: ['bell', 'xylophone'],
+  xylophone: ['bell', 'iron_xylophone'], iron_xylophone: ['harp', 'pling'], bass: ['didgeridoo'], didgeridoo: ['bass'], cow_bell: ['bell'] };
+function coverage(t, inst) {
+  const w = INSTRUMENTS[inst]; if (!w || !t.notes.length) return 0;
+  let k = 0; for (const n of t.notes) if (n.p >= w[0] && n.p <= w[1]) k++;
+  return k / t.notes.length;
+}
+function barsOf(t) { if (!t._bars) { const bl = (S.midi ? S.midi.ppq : 480) * 4; t._bars = new Set(t.notes.map(n => Math.floor(n.tick / bl))); } return t._bars; }
+/** Share of the smaller part's bars in which both parts play. */
+function playTogether(a, b) {
+  const A = barsOf(a), B = barsOf(b), [sm, lg] = A.size <= B.size ? [A, B] : [B, A];
+  if (!sm.size) return 0; let k = 0; for (const x of sm) if (lg.has(x)) k++; return k / sm.size;
+}
+function medianPitch(t) { const ps = t.notes.map(n => n.p).sort((a, b) => a - b); return ps[ps.length >> 1]; }
+/** Sets t.ui.inst and t.autoWhy for every track. Called once when a file loads. */
+function autoPickInstruments(tracks) {
+  // Range is judged on the sound the track will really get: custom instruments play MIDI 21-111 unfolded, so they
+  // never need moving to another instrument for range (that turned a high square lead into a bell).
+  const custom = $('preferCustom').checked;
+  const cover = (t, i) => coverage(t, toCustom(i, custom));
+  const mel = [];
+  for (const t of tracks) {
+    if (t.isDrum) { t.ui.inst = 'drums'; t.autoWhy = 'drum channel'; continue; }
+    const byName = nameToInst(t.name);
+    let inst = byName || programToInst(t.prog), why = byName ? 'from the track name' : 'from the GM program';
+    // Range: a name is a strong hint, so only move it when almost nothing fits.
+    const cov = cover(t, inst), limit = byName ? 0.2 : 0.5;
+    if (cov < limit) {
+      let best = inst, bc = cov;
+      for (const a of RANGE_ALTS[inst] || []) { const c = cover(t, a); if (c > bc + 0.3) { best = a; bc = c; } }
+      if (best !== inst) { why += ', moved to ' + best + ' to fit the pitch range (' + Math.round(cov * 100) + '% → ' + Math.round(bc * 100) + '% of notes in range)'; inst = best; }
+    }
+    t.ui.inst = inst; t.autoWhy = why; mel.push(t);
+  }
+  // picked in vanilla terms (so players without the pack still get a sensible sound), then the custom twin
+  // Variety: bigger parts keep their sound; a smaller part in the same register as one already using it switches.
+  mel.sort((a, b) => b.notes.length - a.notes.length);
+  const placed = [];
+  for (const t of mel) {
+    const med = medianPitch(t);
+    const clash = i => placed.some(o => o.ui.inst === i && Math.abs(medianPitch(o) - med) <= 12 && playTogether(o, t) >= 0.3);
+    if (clash(t.ui.inst)) {
+      const base = cover(t, t.ui.inst);
+      const alt = (SIBLINGS[t.ui.inst] || []).find(a => !clash(a) && cover(t, a) >= Math.min(0.5, base * 0.7));
+      if (alt) { t.autoWhy += ', then ' + alt + ' instead of ' + t.ui.inst + ' to stand apart from a similar part'; t.ui.inst = alt; }
+    }
+    placed.push(t);
+  }
+  for (const t of tracks) t.ui.inst = toCustom(t.ui.inst, custom);
+}
+/** Score-safe name: letters (any script, accents dropped) and digits, everything else becomes _. */
+/**
+ * The file's own mix: channel volume (CC7) and expression (CC11). General MIDI turns each into an amplitude of
+ * (value/127)^2, defaults 100 and 127. Returns (ch, tick) -> amplitude relative to the loudest level any note in the
+ * file starts at, so the loudest part keeps its velocity and the rest come down by the arranger's difference.
+ * Null when the file sets neither (nothing to apply).
+ */
+function channelMix(M) {
+  if (M._mix !== undefined) return M._mix;
+  if (!M.ccs || !M.ccs.length) return (M._mix = null);
+  const byCh = Array.from({ length: 16 }, () => []);
+  const mixCcs = M.ccs.filter(c => c.cc === 7 || c.cc === 11);
+  if (!mixCcs.length) return (M._mix = null);
+  for (const c of [...mixCcs].sort((a, b) => a.tick - b.tick || a.ord - b.ord)) byCh[c.ch].push(c);
+  const state = []; // per channel: [{tick, amp}] after each change
+  for (let ch = 0; ch < 16; ch++) {
+    let vol = 100, expr = 127; const list = [{ tick: -1, amp: Math.pow(vol * expr / (127 * 127), 2) }];
+    for (const c of byCh[ch]) {
+      if (c.cc === 7) vol = c.val; else expr = c.val;
+      const amp = Math.pow(vol * expr / (127 * 127), 2);
+      if (list[list.length - 1].tick === c.tick) list[list.length - 1].amp = amp; else list.push({ tick: c.tick, amp });
+    }
+    state.push(list);
+  }
+  const at = (ch, tick) => { // last change at or before tick (controllers on a note's tick apply to it)
+    const l = state[ch]; let lo = 0, hi = l.length - 1;
+    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (l[mid].tick <= tick) lo = mid; else hi = mid - 1; }
+    return l[lo].amp;
+  };
+  let max = 0;
+  for (const t of M.tracks) for (const n of t.notes) max = Math.max(max, at(n.ch, n.tick));
+  if (max <= 0) return (M._mix = null);
+  return (M._mix = (ch, tick) => at(ch, tick) / max);
+}
+
+/**
+ * A track's pan from the file (CC10: 0 = left, 64 = centre, 127 = right) as -100..100: the value most of its notes
+ * start under. The score keeps one pan per track; files rarely move it mid-song, and when they do it's reported.
+ */
+function filePan(M, t) {
+  const ccs = (M.ccs || []).filter(c => c.cc === 10).sort((a, b) => a.tick - b.tick || a.ord - b.ord);
+  if (!ccs.length || !t.notes.length) return { pan: 0, moves: false };
+  const byCh = new Map(); for (const c of ccs) { if (!byCh.has(c.ch)) byCh.set(c.ch, []); byCh.get(c.ch).push(c); }
+  const at = (ch, tick) => { let v = 64; for (const c of byCh.get(ch) || []) { if (c.tick <= tick) v = c.val; else break; } return v; };
+  const count = new Map();
+  for (const n of t.notes) { const v = at(n.ch, n.tick); count.set(v, (count.get(v) || 0) + 1); }
+  let best = 64, bc = -1; for (const [v, c] of count) if (c > bc) { best = v; bc = c; }
+  const pan = Math.round((best - 64) / (best < 64 ? 64 : 63) * 100);
+  return { pan: Math.max(-100, Math.min(100, pan)), moves: bc < t.notes.length * 0.9 };
+}
+/** The pan a track plays at: its slider if moved, else the file's (when that option is on). */
+function trackPan(t, o) { return t.ui.pan ?? (o.ccPan ? (t.filePan || 0) : 0); }
+
+function sanitizeName(s) {
+  return String(s).toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').normalize('NFC')
+    .replace(/[^\p{L}\p{N}_]+/gu, '_').replace(/_+/g, '_').replace(/^_+|_+$/g, '').slice(0, 24).replace(/_+$/, '');
+}
+
+// =====================================================================
+// Quantize
+// =====================================================================
+function snapBeats(b, g) {
+  let best = 0, bd = Infinity;
+  for (const a of g.divs) { const k = Math.round(b * a); const d = Math.abs(b - k / a); if (d < bd - 1e-12) { bd = d; best = k * (g.L / a); } }
+  return best;
+}
+// The NBS extended pack adds 2-octave windows _-2 _-1 below and _1 _2 above each instrument, but its _2 files
+// are copies of _1 (wrong pitch) for every instrument except bass, so the usable range is 4 octaves down and
+// 2 octaves up (4 up for bass).
+const EXT = 48;
+const extUp = win => win === INSTRUMENTS.bass ? 48 : 24; // didgeridoo shares bass's range but not its _2
+function nextGridPoint(u, g) {
+  let best = Infinity;
+  for (const a of g.divs) { const st = g.L / a; best = Math.min(best, (Math.floor(u / st) + 1) * st); }
+  return best;
+}
+function autoGrid(tracks, ppq) {
+  const ticks = [];
+  for (const t of tracks) for (const n of t.notes) ticks.push(n.tick);
+  if (!ticks.length) return GRIDS['16'];
+  const step = Math.max(1, Math.floor(ticks.length / 6000));
+  const tol = ppq / 40;
+  // A grid is taken outright only if it fits (nearly) every onset, so a few triplets are not flattened.
+  // Otherwise the best fit wins, with a small penalty for finer grids.
+  const order = [['8', 0], ['16', 0.004], ['16+t', 0.008], ['32', 0.012], ['32t', 0.016]];
+  let best = null, bestScore = -Infinity;
+  for (const [k, pen] of order) {
+    const g = GRIDS[k]; let ok = 0, n = 0;
+    for (let i = 0; i < ticks.length; i += step) { n++; const t = ticks[i]; if (Math.abs(t - snapBeats(t / ppq, g) * ppq / g.L) <= tol) ok++; }
+    const frac = ok / n;
+    if (frac >= 0.995) return g;
+    if (frac - pen > bestScore) { bestScore = frac - pen; best = g; }
+  }
+  return best;
+}
+
+// =====================================================================
+// Durations
+// =====================================================================
+const durCache = new Map();
+function durEncoder(L) {
+  if (durCache.has(L)) return durCache.get(L);
+  const single = new Map();
+  const bases = [['w', 4, 1], ['h', 2, 1], ['q', 1, 1], ['e', 1, 2], ['s', 1, 4], ['t', 1, 8]];
+  const dots = [['', 1, 1], ['.', 3, 2], ['..', 7, 4]];
+  const tups = [['', 1, 1], ['3', 2, 3], ['5', 4, 5], ['6', 4, 6], ['7', 4, 7]];
+  for (const [tn, tnum, tden] of tups) for (const [dn, dnum, dden] of dots) for (const [b, bn, bd] of bases) {
+    const num = L * bn * dnum * tnum, den = bd * dden * tden;
+    if (num % den) continue;
+    const u = num / den, s = b + dn + tn;
+    if (!single.has(u) || single.get(u).length > s.length) single.set(u, s);
+  }
+  const keys = [...single.keys()].sort((a, b) => b - a);
+  const memo = new Map();
+  const enc = u => {
+    if (memo.has(u)) return memo.get(u);
+    let r = single.get(u);
+    if (!r) {
+      for (const a of keys) { if (a >= u) continue; const b = u - a; if (single.has(b)) { const s = single.get(a) + '+' + single.get(b); if (!r || s.length < r.length) r = s; } }
+    }
+    if (!r) {
+      let rem = u; const parts = [];
+      while (rem > 0 && parts.length < 6) { const a = keys.find(k => k <= rem); if (!a) break; parts.push(single.get(a)); rem -= a; }
+      if (rem === 0) r = parts.join('+');
+    }
+    if (!r) { const g = gcd(u, 4 * L); r = '(' + (u / g) + '/' + (4 * L / g) + ')'; }
+    memo.set(u, r);
+    return r;
+  };
+  durCache.set(L, enc);
+  return enc;
+}
+
+// =====================================================================
+// Conversion
+// =====================================================================
+function applyPolicy(p, win, policy) {
+  if (!win || policy !== 'fold') return p;
+  while (p < win[0]) p += 12;
+  while (p > win[1]) p -= 12;
+  return p;
+}
+function foldInto(p, lo, hi) { while (p < lo) p += 12; while (p > hi) p -= 12; return p; }
+function previewPitch(p, win, policy) {
+  if (!win) return p;
+  if (policy === 'ext') { const up = extUp(win); if (p >= win[0] - EXT && p <= win[1] + up) return p; return foldInto(p, win[0] - EXT, win[1] + up); }
+  return foldInto(p, win[0], win[1]);
+}
+function pickChord(arr, k) {
+  const n = arr.length, keep = new Set();
+  let lo = 0, hi = n - 1, top = true;
+  while (keep.size < k && lo <= hi) { if (top) keep.add(hi--); else keep.add(lo++); top = !top; }
+  return arr.filter((_, i) => keep.has(i));
+}
+function buildEvents(notes, isDrum, maxChord) {
+  const byU = new Map();
+  for (const n of notes) {
+    const key = isDrum ? gmDrum(n.p) : n.p;
+    let g = byU.get(n.u); if (!g) { g = new Map(); byU.set(n.u, g); }
+    const ex = g.get(key);
+    if (ex) { ex.v = Math.max(ex.v, n.v); ex.e = Math.max(ex.e, n.e); ex.srcs.add(n.src); }
+    else g.set(key, { key, v: n.v, e: n.e, srcs: new Set([n.src]) });
+  }
+  const us = [...byU.keys()].sort((a, b) => a - b);
+  const events = []; let dropped = 0;
+  for (const u of us) {
+    let arr = [...byU.get(u).values()];
+    if (isDrum) arr.sort((a, b) => DRUM_NAMES.indexOf(a.key) - DRUM_NAMES.indexOf(b.key));
+    else {
+      arr.sort((a, b) => a.key - b.key);
+      if (maxChord > 0 && arr.length > maxChord) { const keep = pickChord(arr, maxChord); dropped += arr.length - keep.length; arr = keep; }
+    }
+    let vel = 1, realEnd = u;
+    for (const x of arr) { vel = Math.max(vel, x.v); realEnd = Math.max(realEnd, x.e); }
+    events.push({ u, notes: arr, vel: Math.min(127, vel), realEnd, len: 0, pv: 80 });
+  }
+  for (let i = 0; i < events.length; i++) {
+    const ev = events[i], next = i + 1 < events.length ? events[i + 1].u : null;
+    if (isDrum) ev.len = next != null ? next - ev.u : Math.max(1, ev.realEnd - ev.u);
+    else ev.len = next != null ? Math.min(next - ev.u, ev.realEnd - ev.u) : ev.realEnd - ev.u;
+    if (ev.len <= 0) ev.len = next != null ? next - ev.u : 1;
+  }
+  return { events, dropped };
+}
+function barBoundaries(sigs, L, endU) {
+  let s = sigs.filter(x => x.n > 0 && x.d > 0);
+  if (!s.length || s[0].u > 0) s = [{ u: 0, n: 4, d: 4 }].concat(s);
+  const out = []; let pos = 0, idx = 0, guard = 0;
+  while (pos < endU - 1e-9 && guard++ < 200000) {
+    while (idx + 1 < s.length && s[idx + 1].u <= pos + 1e-9) idx++;
+    const barLen = s[idx].n * 4 * L / s[idx].d;
+    let next = pos + barLen;
+    if (idx + 1 < s.length && s[idx + 1].u < next - 1e-9) next = s[idx + 1].u;
+    pos = next;
+    const r = Math.round(pos);
+    if (Math.abs(pos - r) < 1e-6 && r > 0) out.push(r);
+  }
+  return out;
+}
+function innerPts(arr, a, b) {
+  let lo = 0, hi = arr.length;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (arr[m] <= a) lo = m + 1; else hi = m; }
+  const out = [];
+  for (let i = lo; i < arr.length && arr[i] < b; i++) out.push(arr[i]);
+  return out;
+}
+function pushRests(out, a, b, pts) {
+  let c = a;
+  for (const p of innerPts(pts, a, b)) { out.push({ rest: true, u: c, len: p - c }); c = p; }
+  if (b > c) out.push({ rest: true, u: c, len: b - c });
+}
+function splitItems(items, evPts, restPts) {
+  const out = [];
+  for (const it of items) {
+    const end = it.u + it.len;
+    if (!it.rest) {
+      const ip = innerPts(evPts, it.u, end);
+      if (!ip.length) { out.push(it); continue; }
+      it.len = ip[0] - it.u; out.push(it);
+      pushRests(out, ip[0], end, restPts);
+    } else pushRests(out, it.u, end, restPts);
+  }
+  return out;
+}
+function mergeSorted(a, b) { return [...new Set(a.concat(b))].sort((x, y) => x - y); }
+
+function segSig(seg, velOn) {
+  const parts = [];
+  for (const el of seg.els) {
+    if (el.tempo != null) return null;              // tempo changes are never compressed
+    const it = el.item;
+    if (it.rest) parts.push('r' + it.len);
+    else parts.push(it.len + ':' + it.notes.map(n => n.key).join(',') + (velOn ? '@' + it.vel : ''));
+  }
+  return parts.join(' ');
+}
+const FORCED = () => ({ oct: null, dur: null, vel: null, fnd: true });
+const mergeSt = (f, s) => ({ oct: f.oct ?? s.oct, dur: f.dur ?? s.dur, vel: f.vel ?? s.vel, fnd: s.fnd });
+const eqSt = (a, b) => a.oct === b.oct && a.dur === b.dur && a.vel === b.vel && a.fnd === b.fnd;
+
+function emitItem(it, st, out, C) {
+  if (it.rest) { out.push('r' + (st.dur === it.len ? '' : C.dur(it.len))); st.dur = it.len; return; }
+  if (C.velOn) {
+    if (st.vel == null || Math.abs(it.vel - st.vel) >= 8) { out.push('{vel ' + it.vel + '}'); st.vel = it.vel; }
+    it.pv = st.vel;
+  } else it.pv = 80;
+  const hasMel = it.notes.some(n => typeof n.key === 'number');
+  const ds = (st.dur !== it.len || (hasMel && st.fnd)) ? C.dur(it.len) : '';
+  const noteTok = k => { const oc = Math.floor(k / 12) - 1; const s = NOTE_NAMES[k % 12] + (oc !== st.oct ? String(oc) : ''); st.oct = oc; return s; };
+  if (it.notes.length === 1) {
+    const k = it.notes[0].key;
+    if (typeof k === 'string') out.push(ds ? k + ':' + ds : k);
+    else out.push(noteTok(k) + ds);
+  } else {
+    const parts = it.notes.map(n => typeof n.key === 'string' ? n.key : noteTok(n.key));
+    out.push('[' + parts.join(' ') + ']' + ds);
+  }
+  st.dur = it.len;
+  if (hasMel) st.fnd = false;
+}
+function emitSegs(segs, st, out, C) {
+  segs.forEach((seg, i) => {
+    if (i) out.push('|');
+    for (const el of seg.els) {
+      if (el.tempo != null) out.push('{t ' + fmtNum(el.tempo) + '}');
+      else emitItem(el.item, st, out, C);
+    }
+  });
+}
+const evsOf = segs => { const r = []; for (const s of segs) for (const el of s.els) if (el.item && !el.item.rest) r.push(el.item); return r; };
+
+function emitRepeat(node, st, out, C) {
+  const run = s0 => { const s = { ...s0 }; const o = []; emitSegs(node.body, s, o, C); return { o, s, pv: evsOf(node.body).map(e => e.pv).join() }; };
+  const a = run(st), b = run(a.s);
+  let chosen, endSt;
+  if (a.o.join(' ') === b.o.join(' ') && eqSt(a.s, b.s) && a.pv === b.pv) { chosen = run(st); endSt = chosen.s; }
+  else { chosen = run(FORCED()); endSt = mergeSt(chosen.s, st); }
+  const bodyEvs = evsOf(node.body), k = node.body.length;
+  for (let r = 1; r < node.n; r++) evsOf(node.all.slice(r * k, (r + 1) * k)).forEach((e, i) => { e.pv = bodyEvs[i].pv; });
+  out.push('|:', ...chosen.o, node.n === 2 ? ':|' : ':|x' + node.n);
+  Object.assign(st, endSt);
+}
+function emitNodes(nodes, st, C, trailingBar) {
+  const out = [];
+  nodes.forEach((node, i) => {
+    const prev = nodes[i - 1];
+    if (node.type === 'repeat') { emitRepeat(node, st, out, C); return; }
+    if (i > 0 && prev.type !== 'repeat') out.push('|');
+    if (node.type === 'seg') emitSegs([node.seg], st, out, C);
+    else { // phrase use
+      const s = FORCED(); const o = []; emitSegs(node.segs, s, o, C);
+      out.push(node.name);
+      Object.assign(st, mergeSt(s, st));
+    }
+  });
+  if (trailingBar && nodes.length && nodes[nodes.length - 1].type !== 'repeat') out.push('|');
+  return out;
+}
+function findRepeats(segs) {
+  const nodes = []; let i = 0; const n = segs.length;
+  const same = (a, b, k) => { for (let j = 0; j < k; j++) { const x = segs[a + j].sig; if (x == null || x !== segs[b + j].sig) return false; } return true; };
+  const weight = (a, k) => { let w = 0; for (let j = 0; j < k; j++) w += segs[a + j].els.length * 3 + 2; return w; };
+  while (i < n) {
+    let best = null;
+    if (segs[i].sig != null) for (let k = 1; k <= 8 && i + 2 * k <= n; k++) {
+      let reps = 1;
+      // The score format allows :|x2 to :|x99; a longer run continues as another repeat after this one.
+      while (reps < 99 && i + (reps + 1) * k <= n && same(i, i + reps * k, k)) reps++;
+      if (reps >= 2) { const gain = (reps - 1) * weight(i, k) - 8; if (gain > 0 && (!best || gain > best.gain)) best = { k, reps, gain }; }
+    }
+    if (best) { nodes.push({ type: 'repeat', body: segs.slice(i, i + best.k), n: best.reps, all: segs.slice(i, i + best.k * best.reps) }); i += best.k * best.reps; }
+    else { nodes.push({ type: 'seg', seg: segs[i] }); i++; }
+  }
+  return nodes;
+}
+function findPhrases(trackNodes, C) {
+  const phrases = [];
+  for (let iter = 0; iter < 80; iter++) {
+    const cand = new Map();
+    trackNodes.forEach((nodes, ti) => {
+      for (let i = 0; i < nodes.length; i++) {
+        let key = '', est = 0;
+        for (let k = 1; k <= 8 && i + k <= nodes.length; k++) {
+          const nd = nodes[i + k - 1];
+          if (nd.type !== 'seg' || nd.seg.sig == null) break;
+          key += (k > 1 ? '\u0001' : '') + nd.seg.sig;
+          est += nd.seg.est + (k > 1 ? 2 : 0);
+          let c = cand.get(key); if (!c) { c = { k, est, occ: [] }; cand.set(key, c); }
+          c.occ.push({ ti, i });
+        }
+      }
+    });
+    const name = 'p' + (phrases.length + 1);
+    let best = null;
+    for (const c of cand.values()) {
+      if (c.occ.length < 2) continue;
+      const kept = []; let lastT = -1, lastEnd = -1;
+      for (const o of c.occ) { if (o.ti !== lastT) { lastT = o.ti; lastEnd = -1; } if (o.i >= lastEnd) { kept.push(o); lastEnd = o.i + c.k; } }
+      if (kept.length < 2) continue;
+      const gain = (kept.length - 1) * c.est - kept.length * name.length - name.length - 3 - 6;
+      if (gain > 12 && (!best || gain > best.gain)) best = { c, kept, gain };
+    }
+    if (!best) break;
+    const k = best.c.k;
+    let text = null;
+    for (const o of [...best.kept].reverse()) {
+      const nodes = trackNodes[o.ti];
+      const segs = nodes.slice(o.i, o.i + k).map(n => n.seg);
+      nodes.splice(o.i, k, { type: 'phrase', name, segs });
+    }
+    const firstSegs = trackNodes[best.kept[0].ti][best.kept[0].i].segs;
+    const o = []; emitSegs(firstSegs, FORCED(), o, C); text = o.join(' ');
+    phrases.push({ name, text, bars: k - 1, uses: best.kept.length });
+  }
+  return phrases;
+}
+function wrapTokens(tokens, phraseBars) {
+  const lines = []; let line = [], len = 0, bars = 0;
+  const flush = () => { if (line.length) lines.push(line.join(' ')); line = []; len = 0; bars = 0; };
+  for (const t of tokens) {
+    if (t === '|:' && bars >= 3) flush();
+    line.push(t); len += t.length + 1;
+    let isBar = false;
+    if (t === '|' || t.startsWith(':|')) { bars++; isBar = true; }
+    else if (t === '|:') bars++;
+    else if (phraseBars.has(t)) { bars += phraseBars.get(t) + 1; isBar = true; }
+    if ((isBar && bars >= 4) || (len >= 220 && t !== '|:')) flush();
+  }
+  flush();
+  return lines;
+}
+// ---- loudness: song normalization + quiet floor ----
+// Loudness of one note in game: ((v/127)^VELOCITY_CURVE * soundLevel)^2, rung out over the sound's decay.
+// Sound levels are measured (loudest 400 ms of each sound file, dB relative to custom harp, median over
+// the octave samples); vanilla sounds are loudness-matched by the plugin, so they count as 0.
+const SOUND_DB = {
+  harp: 0, pling: 3.5, bass: -1.9, guitar: -8.6, banjo: -8.6, flute: 0.1, bell: 4.3, chime: 6.2, xylophone: -1.6,
+  iron_xylophone: 2.4, cow_bell: -6.0, didgeridoo: -7.4, bit: -5.8,
+};
+const DRUM_DB = {
+  kick: 5.6, snare: -0.5, rim: 3.6, clap: -6.7, hat: -0.3, phat: -2.1, ohat: -1.2, tom1: 4.3, tom2: 4.6, tom3: 4.7,
+  crash: 3.5, ride: -3.8, cowbell: -0.7, tamb: -2.1, click: 1.3,
+};
+const DECAY_S = { // plugin Compressor.DECAY
+  harp: 0.704, pling: 0.904, bass: 0.504, guitar: 0.454, banjo: 0.304, flute: 0.53, bell: 1.204, chime: 1.804,
+  xylophone: 0.254, iron_xylophone: 0.804, cow_bell: 0.304, didgeridoo: 0.504, bit: 0.304,
+};
+const QUIET_FLOOR_DB = 3;   // stretches more than this below the song's typical level get lifted
+const QUIET_MAX_LIFT = 9;   // never lift a stretch by more than this
+const QUIET_WINDOW_S = 4;   // loudness is judged over this window
+function loudnessPass(specs, M, o) {
+  const lines = [], all = [];
+  for (const sp of specs) for (const n of sp.notes) all.push({ n, sp });
+  if (!all.length) return { lines, changed: false };
+  const C = VELOCITY_CURVE, db = x => 10 * Math.log10(x + 1e-20);
+  const tl = M.tempos.slice().sort((a, b) => a.tick - b.tick || a.ord - b.ord);
+  let bpm0 = 120; const marks = [];
+  for (const te of tl) { if (te.tick <= 0) bpm0 = te.bpm; else marks.push({ u: te.tick, bpm: te.bpm }); }
+  const sec = makeTimeMap(bpm0, marks, M.ppq);
+  let changed = false;
+  // song normalization: the loudest note reaches 127
+  const maxV = Math.max(...all.map(x => x.n.v));
+  if (o.normalize && maxV < 127) {
+    const k = 127 / maxV;
+    for (const { n } of all) n.v = Math.max(1, Math.min(127, Math.round(n.v * k)));
+    lines.push({ cls: 'ok', text: 'Normalized: every note is ' + (20 * C * Math.log10(k)).toFixed(1) + ' dB louder, so the loudest note reaches velocity 127 (it was ' + maxV + ').' });
+    changed = true;
+  }
+  if (!o.quietFloor) return { lines, changed };
+  // energy per 0.5 s bin
+  const BIN = 0.5, t = all.map(x => sec(x.n.tick) / 1000), nb = Math.ceil(Math.max(...t) / BIN) + 1;
+  const E = new Float64Array(nb);
+  all.forEach(({ n, sp }, i) => {
+    const b = baseInst(sp.voice || 'harp');
+    let lvl, dec;
+    if (sp.drum) { const d = gmDrum(n.p); lvl = isCustom(sp.inst) ? (DRUM_DB[d] ?? 0) : 0; dec = 0.2; }
+    else { lvl = isCustom(sp.voice) ? (SOUND_DB[b] ?? 0) : 0; dec = DECAY_S[b] ?? 0.5; }
+    const a = Math.pow(n.v / 127, C) * Math.pow(10, lvl / 20);
+    E[Math.floor(t[i] / BIN)] += a * a * dec;
+  });
+  const half = Math.round(QUIET_WINDOW_S / 2 / BIN), lev = new Float64Array(nb);
+  for (let i = 0; i < nb; i++) { let s = 0; for (let j = Math.max(0, i - half); j <= Math.min(nb - 1, i + half); j++) s += E[j]; lev[i] = db(s / QUIET_WINDOW_S); }
+  const top = Math.max(...lev), active = [...lev].filter(l => l > top - 30).sort((a, b) => a - b);
+  const typical = active[active.length >> 1], floor = typical - QUIET_FLOOR_DB;
+  const raw = new Float64Array(nb);
+  for (let i = 0; i < nb; i++) raw[i] = lev[i] > typical - 30 ? Math.max(0, Math.min(QUIET_MAX_LIFT, floor - lev[i])) : 0;
+  const lift = new Float64Array(nb); // smooth so the lift fades in and out over about 2 s
+  for (let i = 0; i < nb; i++) { let s = 0, c = 0; for (let j = Math.max(0, i - 2); j <= Math.min(nb - 1, i + 2); j++) { s += raw[j]; c++; } lift[i] = s / c; }
+  let lifted = 0;
+  all.forEach(({ n }, i) => {
+    const l = lift[Math.floor(t[i] / BIN)];
+    if (l < 0.25) return;
+    const v = Math.max(1, Math.min(127, Math.round(n.v * Math.pow(10, l / (20 * C)))));
+    if (v !== n.v) { n.v = v; lifted++; }
+  });
+  if (!lifted) { lines.push({ cls: 'ok', text: 'Quiet floor: no part of the song is more than ' + QUIET_FLOOR_DB + ' dB below its typical level.' }); return { lines, changed }; }
+  const spans = []; let st = -1, pk = 0;
+  for (let i = 0; i <= nb; i++) {
+    const on = i < nb && lift[i] >= 0.5;
+    if (on) { if (st < 0) { st = i; pk = 0; } pk = Math.max(pk, lift[i]); }
+    else if (st >= 0) { spans.push({ a: st * BIN, b: i * BIN, pk }); st = -1; }
+  }
+  const mmss = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
+  const shown = spans.slice().sort((x, y) => y.pk - x.pk).slice(0, 5).sort((x, y) => x.a - y.a);
+  lines.push({ cls: 'ok', text: 'Quiet floor: lifted ' + lifted + ' notes in ' + spans.length + ' quiet stretch' + (spans.length === 1 ? '' : 'es') + ' (stretches more than ' + QUIET_FLOOR_DB + ' dB below the song\'s typical level): ' + shown.map(x => mmss(x.a) + '–' + mmss(x.b) + ' +' + x.pk.toFixed(1) + ' dB').join(', ') + (spans.length > shown.length ? ', …' : '') + '.' });
+  return { lines, changed: true };
+}
+
+function makeTimeMap(bpm0, marks, L) {
+  const segs = [{ u: 0, ms: 0, bpm: bpm0 }];
+  for (const m of marks) { const p = segs[segs.length - 1]; segs.push({ u: m.u, ms: p.ms + (m.u - p.u) / L * 60000 / p.bpm, bpm: m.bpm }); }
+  return u => {
+    let lo = 0, hi = segs.length - 1;
+    while (lo < hi) { const m = (lo + hi + 1) >> 1; if (segs[m].u <= u) lo = m; else hi = m - 1; }
+    const s = segs[lo]; return s.ms + (u - s.u) / L * 60000 / s.bpm;
+  };
+}
+
+function convertCore(M, tracks, o, fileName) {
+  const inc = tracks.filter(t => t.ui.include);
+  const grid = o.grid === 'auto' ? autoGrid(inc, M.ppq) : GRIDS[o.grid];
+  const L = grid.L, ppq = M.ppq;
+  const snapU = tick => snapBeats(tick / ppq, grid);
+  // Track volume scales velocity. Loudness is (velocity/127)^VELOCITY_CURVE, so loudness x g needs
+  // velocity x g^(1/VELOCITY_CURVE).
+  // With velocity output off, a track whose volume was changed still gets one {vel N} (base 80, the score default).
+  const mix = o.ccMix ? channelMix(M) : null;
+  const anyVol = inc.some(t => (t.ui.vol ?? 100) !== 100) || !!mix;
+  const C = { L, velOn: !!o.vel || anyVol, dur: durEncoder(L) };
+  const warnings = [];
+
+  // ---- output track specs ----
+  const specs = [];
+  if (o.mode === 'one') {
+    const mel = inc.filter(t => !isDrumInst(t.ui.inst)), dr = inc.filter(t => isDrumInst(t.ui.inst));
+    if (mel.length) specs.push({ name: 'main', inst: null, win: INSTRUMENTS[o.mergedInst], voice: o.mergedInst, drum: false, srcs: mel });
+    if (dr.length && o.keepDrums) specs.push({ name: 'drums', inst: dr[0].ui.inst, win: null, voice: 'drums', drum: true, srcs: dr });
+  } else {
+    const used = new Set();
+    for (const t of inc) {
+      const base = sanitizeName(t.ui.name) || 'track';
+      let nm = base, k = 2; while (used.has(nm)) nm = base + '_' + (k++);
+      used.add(nm);
+      specs.push({ name: nm, inst: t.ui.inst, win: INSTRUMENTS[t.ui.inst] || null, voice: t.ui.inst, drum: isDrumInst(t.ui.inst), srcs: [t] });
+    }
+  }
+
+  // ---- notes -> events ----
+  for (const sp of specs) {
+    const notes = []; let before = 0, after = 0;
+    for (const t of sp.srcs) for (const n of t.notes) {
+      let p = n.p + (sp.drum ? 0 : (t.ui.tr | 0));
+      while (p < 0) p += 12; while (p > 127) p -= 12;
+      const u = snapU(n.tick);
+      let e = snapU(n.end); if (e <= u) e = nextGridPoint(u, grid);
+      if (!sp.drum && sp.win) {
+        const [lo, hi] = sp.win;
+        if (p < lo || p > hi) before++;
+        p = applyPolicy(p, sp.win, o.policy);
+        if (o.policy === 'ext' ? (p < lo - EXT || p > hi + extUp(sp.win)) : (p < lo || p > hi)) after++;
+      }
+      const base = o.vel ? n.v : 80, g = Math.max(0, (t.ui.vol ?? 100) / 100) * (mix ? mix(n.ch, n.tick) : 1);
+      notes.push({ u, e, p, v: Math.max(1, Math.min(127, Math.round(base * Math.pow(g, 1 / VELOCITY_CURVE)))), src: t, tick: n.tick });
+    }
+    sp.notes = notes; sp.outBefore = before; sp.outAfter = after;
+  }
+  const loud = o.vel && (o.normalize || o.quietFloor) ? loudnessPass(specs, M, o) : null;
+  if (loud) { if (loud.changed) C.velOn = true; warnings.push(...loud.lines); }
+  for (const sp of specs) {
+    const r = buildEvents(sp.notes, sp.drum, sp.drum ? 0 : (o.maxChord | 0));
+    sp.events = r.events; sp.dropped = r.dropped; delete sp.notes;
+  }
+  let songEnd = 0;
+  for (const sp of specs) if (sp.events.length) { const l = sp.events[sp.events.length - 1]; songEnd = Math.max(songEnd, l.u + l.len); }
+
+  // ---- tempo map ----
+  const tl = M.tempos.slice().sort((a, b) => a.tick - b.tick || a.ord - b.ord);
+  let bpm0 = 120; const tm = new Map();
+  for (const te of tl) { const u = snapU(te.tick), b = round2(te.bpm); if (u <= 0) bpm0 = b; else tm.set(u, b); }
+  const marks = []; { let cur = bpm0; for (const u of [...tm.keys()].sort((a, b) => a - b)) { const b = tm.get(u); if (u >= songEnd || b === cur) continue; marks.push({ u, bpm: b }); cur = b; } }
+  const tPoints = marks.map(m => m.u);
+  const tempoAt = new Map(marks.map(m => [m.u, m.bpm]));
+  const msAt = makeTimeMap(bpm0, marks, L);
+
+  // ---- time signature / bars ----
+  const sigs = M.timeSigs.slice().sort((a, b) => a.tick - b.tick || a.ord - b.ord).map(s => ({ u: snapU(s.tick), n: s.n, d: s.d }));
+  const sigDedup = []; for (const s of sigs) { if (sigDedup.length && sigDedup[sigDedup.length - 1].u === s.u) sigDedup[sigDedup.length - 1] = s; else sigDedup.push(s); }
+  const head = sigDedup.length ? sigDedup[0] : { n: 4, d: 4 };
+  if (sigDedup.some(s => s.n !== head.n || s.d !== head.d)) warnings.push({ cls: 'w', text: 'The time signature changes during the song. Bar lines follow the real bars, but the in-game bar check uses only the header ' + head.n + '/' + head.d + ' and will warn after the change.' });
+  const barArr = barBoundaries(sigDedup, L, songEnd), barSet = new Set(barArr);
+
+  // ---- items, splitting, segments ----
+  specs.forEach((sp, idx) => {
+    const first = idx === 0;
+    let items = [], cur = 0;
+    for (const ev of sp.events) { if (ev.u > cur) items.push({ rest: true, u: cur, len: ev.u - cur }); items.push(ev); cur = ev.u + ev.len; }
+    if (first && tPoints.length && tPoints[tPoints.length - 1] > cur) { const last = tPoints[tPoints.length - 1]; items.push({ rest: true, u: cur, len: last - cur }); cur = last; }
+    const evPts = first ? (o.splitBars ? mergeSorted(tPoints, barArr) : tPoints) : (o.splitBars ? barArr : []);
+    const restPts = first ? mergeSorted(tPoints, barArr) : barArr;
+    items = splitItems(items, evPts, restPts);
+    sp.endU = cur;
+    sp.crossed = 0;
+    for (const it of items) if (!it.rest) sp.crossed += innerPts(barArr, it.u, it.u + it.len).length;
+    const segs = []; let seg = { els: [] }; const used = new Set();
+    for (const it of items) {
+      if (it.u > 0 && barSet.has(it.u) && seg.els.length) { segs.push(seg); seg = { els: [] }; }
+      if (first && tempoAt.has(it.u)) { seg.els.push({ tempo: tempoAt.get(it.u) }); used.add(it.u); }
+      seg.els.push({ item: it });
+    }
+    if (first && tempoAt.has(cur) && !used.has(cur)) { if (barSet.has(cur) && seg.els.length) { segs.push(seg); seg = { els: [] }; } seg.els.push({ tempo: tempoAt.get(cur) }); }
+    if (seg.els.length) segs.push(seg);
+    sp.segs = segs;
+    sp.trailingBar = cur > 0 && barSet.has(cur);
+    for (const s of segs) { s.sig = segSig(s, C.velOn); const tmp = []; emitSegs([s], FORCED(), tmp, C); s.est = tmp.join(' ').length + 1; }
+  });
+
+  // ---- pan: one per output track (a merged track is centred unless all its sources share one pan) ----
+  for (const sp of specs) {
+    const pans = [...new Set(sp.srcs.map(t => trackPan(t, o)))];
+    sp.pan = pans.length === 1 ? pans[0] : 0;
+    if (o.ccPan && sp.srcs.some(t => t.panMoves && t.ui.pan == null)) warnings.push('Track ' + sp.name + ': the file moves its pan during the song; the score keeps the most common position (' + sp.pan + ').');
+  }
+
+  // ---- compression ----
+  const trackNodes = specs.map(sp => o.compress ? findRepeats(sp.segs) : sp.segs.map(s => ({ type: 'seg', seg: s })));
+  const phrases = o.compress ? findPhrases(trackNodes, C) : [];
+  const phraseBars = new Map(phrases.map(p => [p.name, p.bars]));
+
+  // ---- emission ----
+  const title = (o.title || '').replace(/[\r\n]+/g, ' ').replace(/\/\/|\/\*|\*\//g, ' ').trim() || 'Untitled';
+  const lines = ['title: ' + title, 'tempo: ' + fmtNum(bpm0), 'time: ' + head.n + '/' + head.d, ''];
+  if (phrases.length) { for (const p of phrases) lines.push(p.name + ' = ' + p.text); lines.push(''); }
+  let repeats = 0;
+  specs.forEach((sp, i) => {
+    const st = { oct: 4, dur: L, vel: 80, fnd: false };
+    const toks = emitNodes(trackNodes[i], st, C, sp.trailingBar);
+    if (sp.pan) toks.unshift('{pan ' + sp.pan + '}');
+    repeats += trackNodes[i].filter(n => n.type === 'repeat').length;
+    lines.push('track ' + sp.name + (sp.inst ? ' ' + sp.inst : ''));
+    lines.push(...wrapTokens(toks, phraseBars));
+    lines.push('');
+  });
+  if (!specs.length) lines.push('// No tracks included.');
+  const text = lines.join('\n').replace(/\n+$/, '\n');
+
+  // ---- stats, preview ----
+  let noteCount = 0, close = 0;
+  const preview = [];
+  const closeByTrack = [];
+  specs.forEach((sp, si) => {
+    let c = 0, prevMs = null;
+    for (const ev of sp.events) {
+      const ms = msAt(ev.u);
+      if (prevMs != null && ms - prevMs < 50) c++;
+      prevMs = ms;
+      noteCount += ev.notes.length;
+      for (const n of ev.notes) {
+        const drum = typeof n.key === 'string' ? n.key : null;
+        preview.push({ t: ms / 1000, drum, p: drum ? 0 : n.key, inst: sp.drum ? sp.inst : (sp.inst || o.mergedInst), v: ev.pv, pan: sp.pan || 0, srcs: n.srcs, si });
+      }
+    }
+    closeByTrack.push(c); close += c;
+  });
+  preview.sort((a, b) => a.t - b.t);
+  const endU = Math.max(0, ...specs.map(s => s.endU));
+  return { text, grid, L, specs, phrases, repeats, bpm0, marks, head, warnings, noteCount, close, closeByTrack,
+           durationMs: msAt(endU), preview, msAt, barCount: barArr.length };
+}
+
+// =====================================================================
+// Minimal .mns parser (for the round-trip self-test)
+// =====================================================================
+const DURP = '(?:[whqest]\\.{0,2}[0-9]*|\\([0-9]+\\/[0-9]+\\))';
+const DURX = DURP + '(?:\\+' + DURP + ')*';
+const NOTE_RE = new RegExp('^([A-Ga-g])(##|bb|#|b)?(-1|[0-9])?:?(' + DURX + ')?([!?])?$');
+const REST_RE = new RegExp('^[rR]:?(' + DURX + ')?$');
+const DRUM_RE = new RegExp('^(' + DRUM_NAMES.join('|') + ')(?::(' + DURX + '))?([!?])?$');
+const CHORD_END_RE = new RegExp('^\\]:?(' + DURX + ')?([!?])?$');
+const SEMI = { c: 0, d: 2, e: 4, f: 5, g: 7, a: 9, b: 11 };
+const DYN = { pp: 32, p: 48, mp: 64, mf: 80, f: 96, ff: 112 };
+
+function durBeats(s) {
+  let total = 0;
+  for (const seg of s.split('+')) {
+    let m = seg.match(/^([whqest])(\.{0,2})([0-9]+)?$/);
+    if (m) {
+      let v = { w: 4, h: 2, q: 1, e: 0.5, s: 0.25, t: 0.125 }[m[1]];
+      if (m[2] === '.') v *= 1.5; else if (m[2] === '..') v *= 1.75;
+      if (m[3]) { const N = +m[3]; let P = 1; while (P * 2 < N) P *= 2; v = v * P / N; }
+      total += v;
+    } else if ((m = seg.match(/^\(([0-9]+)\/([0-9]+)\)$/))) total += 4 * (+m[1]) / (+m[2]);
+    else throw new Error('bad duration ' + s);
+  }
+  return total;
+}
+function tokenizeMns(s) {
+  const out = []; let i = 0;
+  while (i < s.length) {
+    const c = s[i];
+    if (/\s/.test(c)) { i++; continue; }
+    if (c === '{') { const j = s.indexOf('}', i); if (j < 0) throw new Error('unclosed {'); out.push(s.slice(i, j + 1)); i = j + 1; continue; }
+    if (c === '[') {
+      if (/[0-9]/.test(s[i + 1] || '')) { let j = i + 1; while (j < s.length && /[0-9]/.test(s[j])) j++; out.push(s.slice(i, j)); i = j; continue; }
+      out.push('['); i++; continue;
+    }
+    if (c === ']') { let j = i + 1; while (j < s.length && !/\s/.test(s[j])) j++; out.push(s.slice(i, j)); i = j; continue; }
+    let j = i; while (j < s.length && !/\s/.test(s[j]) && s[j] !== '[' && s[j] !== ']' && s[j] !== '{') j++;
+    out.push(s.slice(i, j)); i = j;
+  }
+  return out;
+}
+function parseMns(text) {
+  const errors = [], warnings = [];
+  text = text.replace(/\/\*[\s\S]*?\*\//g, m => m.replace(/[^\n]/g, ' ')).replace(/\/\/[^\n]*/g, '');
+  const hdr = {}, tracks = new Map(), order = [], phrases = {};
+  let cur = null;
+  const getT = (name, inst) => {
+    if (!tracks.has(name)) { tracks.set(name, { name, inst, tokens: [] }); order.push(name); }
+    const t = tracks.get(name);
+    if (inst && t.inst && inst !== t.inst) errors.push('track ' + name + ' instrument conflict');
+    if (inst && !t.inst) t.inst = inst;
+    return t;
+  };
+  text.split(/\r?\n/).forEach((line, ln) => {
+    let m;
+    try {
+      if ((m = line.match(/^\s*(title|artist|by|tempo|time)\s*:\s*(.*)$/i))) { hdr[m[1].toLowerCase()] = m[2].trim(); return; }
+      if ((m = line.match(/^\s*track\s+(\S+)(?:\s+(\S+))?\s*$/))) { cur = getT(m[1], m[2] || null); return; }
+      if ((m = line.match(/^\s*([a-z_][a-z0-9_]*)\s*=\s*(.*)$/))) {
+        const nm = m[1];
+        if (NOTE_RE.test(nm) || REST_RE.test(nm) || DRUM_RE.test(nm) || nm === 'track') errors.push('line ' + (ln + 1) + ': invalid phrase name ' + nm);
+        phrases[nm] = tokenizeMns(m[2]); return;
+      }
+      const toks = tokenizeMns(line);
+      if (!toks.length) return;
+      if (!cur) cur = getT('main', null);
+      cur.tokens.push(...toks);
+    } catch (e) { errors.push('line ' + (ln + 1) + ': ' + e.message); }
+  });
+  // phrase first-note rule
+  for (const [nm, toks] of Object.entries(phrases)) {
+    for (let i = 0; i < toks.length; i++) {
+      const t = toks[i];
+      if (t === '[') {
+        const nt = toks[i + 1] || ''; const mm = nt.match(NOTE_RE);
+        if (mm) { let j = i + 1; while (j < toks.length && toks[j][0] !== ']') j++; const ce = (toks[j] || '').match(CHORD_END_RE);
+          if (!mm[3] || !ce || !ce[1]) warnings.push('phrase ' + nm + ': first note lacks octave or duration'); break; }
+        continue;
+      }
+      const mm = t.match(NOTE_RE);
+      if (mm) { if (!mm[3] || !mm[4]) warnings.push('phrase ' + nm + ': first note lacks octave or duration'); break; }
+    }
+  }
+  const bpm0 = hdr.tempo ? parseFloat(hdr.tempo) : 120;
+  let barLen = null;
+  if (hdr.time) { const m = hdr.time.match(/^(\d+)\s*\/\s*(\d+)$/); if (m) barLen = (+m[1]) * 4 / (+m[2]); else errors.push('bad time header'); }
+  const tempo = [{ beat: 0, bpm: bpm0, ord: -1 }];
+  let ord = 0, barWarnings = 0, phraseUses = 0;
+  const expandPh = (toks, depth) => {
+    const out = [];
+    for (const t of toks) {
+      if (Object.prototype.hasOwnProperty.call(phrases, t)) {
+        phraseUses++;
+        if (depth >= 16) { errors.push('phrase nesting too deep'); continue; }
+        out.push(...expandPh(phrases[t], depth + 1));
+      } else out.push(t);
+    }
+    return out;
+  };
+  const expandRep = toks => {
+    let i = 0;
+    const parseSeq = inRep => {
+      const items = []; let lastB = 0;
+      while (i < toks.length) {
+        const t = toks[i++];
+        if (t === '|:') { const body = parseSeq(true); items.push({ rep: body.items, n: body.n || 2 }); lastB = items.length; continue; }
+        const m = t.match(/^:\|(?:x(\d+))?$/);
+        if (m) {
+          const n = m[1] ? +m[1] : 2;
+          if (n < 2 || n > 99) throw new Error('repeat count must be 2-99, got ' + n); // same rule as the plugin
+          if (inRep) return { items, n };
+          const body = items.splice(lastB); items.push({ rep: body, n }); lastB = items.length; continue;
+        }
+        items.push(t);
+      }
+      if (inRep) errors.push('unclosed |:');
+      return { items, n: null };
+    };
+    const tree = parseSeq(false).items;
+    const out = [];
+    const flat = items => {
+      for (const it of items) {
+        if (typeof it === 'string') { if (/^\[\d+$/.test(it)) continue; out.push(it); continue; }
+        let common = [], endings = {}, curE = null;
+        for (const x of it.rep) {
+          if (typeof x === 'string' && /^\[\d+$/.test(x)) { curE = +x.slice(1); endings[curE] = []; continue; }
+          (curE == null ? common : endings[curE]).push(x);
+        }
+        for (let p = 1; p <= it.n; p++) { out.push('§'); flat(common); if (endings[p]) flat(endings[p]); out.push('§'); }
+      }
+    };
+    flat(tree);
+    return out;
+  };
+  const res = { hdr, bpm0, tracks: [], errors, warnings, tempo: null, barWarnings: 0, phraseUses: 0 };
+  for (const name of order) {
+    const T = tracks.get(name);
+    const toks = expandRep(expandPh(T.tokens, 0));
+    const st = { beat: 0, oct: 4, dur: 1, vel: 80, tr: 0 };
+    const evs = [];
+    let since = 0, firstBar = true;
+    const check = strictish => {
+      if (barLen == null) { since = 0; return; }
+      if (since > 1e-9) {
+        if (firstBar ? since > barLen + 1e-6 : Math.abs(since - barLen) > 1e-6) barWarnings++;
+        firstBar = false;
+      }
+      since = 0;
+    };
+    const advance = d => { st.beat += d; since += d; };
+    const vAcc = (acc) => Math.max(1, Math.min(127, st.vel + (acc === '!' ? 20 : acc === '?' ? -30 : 0)));
+    for (let i = 0; i < toks.length; i++) {
+      const t = toks[i]; let m;
+      if (t === '|' || t === '§') { check(); continue; }
+      if (t[0] === '{') {
+        const c = t.slice(1, -1).trim().split(/\s+/);
+        if (c[0] === 't') {
+          if (c.length === 2 && isFinite(+c[1])) tempo.push({ beat: st.beat, bpm: +c[1], ord: ord++ });
+          else if (c.length === 3 && /^[\d.]+>[\d.]+$/.test(c[1])) tempo.push({ beat: st.beat, bpm: +c[1].split('>')[0], ramp: [+c[1].split('>')[1], +c[2]], ord: ord++ });
+          else errors.push(name + ': bad tempo ' + t);
+        } else if (c[0] === 'vel') st.vel = Math.max(1, Math.min(127, +c[1]));
+        else if (DYN[c[0]] != null) st.vel = DYN[c[0]];
+        else if (c[0] === 'tr') st.tr = +c[1] | 0;
+        else if (['inst', 'pan', 'hold', 'nohold', 'cresc', 'dim'].includes(c[0])) { /* ignored here */ }
+        else errors.push(name + ': unknown command ' + t);
+        continue;
+      }
+      if (t === '[') {
+        const keys = []; let j = i + 1;
+        for (; j < toks.length && toks[j][0] !== ']'; j++) {
+          const x = toks[j];
+          if ((m = x.match(DRUM_RE))) { if (m[2] || m[3]) errors.push(name + ': drum in chord has duration/accent'); keys.push(m[1]); continue; }
+          if ((m = x.match(NOTE_RE))) {
+            if (m[4] || m[5]) errors.push(name + ': chord note has its own duration/accent: ' + x);
+            if (m[3]) st.oct = +m[3];
+            const acc = m[2] === '#' ? 1 : m[2] === '##' ? 2 : m[2] === 'b' ? -1 : m[2] === 'bb' ? -2 : 0;
+            keys.push(12 * (st.oct + 1) + SEMI[m[1].toLowerCase()] + acc + st.tr);
+            continue;
+          }
+          errors.push(name + ': bad token in chord: ' + x);
+        }
+        const ce = (toks[j] || '').match(CHORD_END_RE);
+        if (!ce) { errors.push(name + ': bad chord end ' + toks[j]); i = j; continue; }
+        if (!keys.length) errors.push(name + ': empty chord');
+        if (ce[1]) st.dur = durBeats(ce[1]);
+        evs.push({ beat: st.beat, keys, vel: vAcc(ce[2]), dur: st.dur });
+        advance(st.dur); i = j; continue;
+      }
+      if ((m = t.match(REST_RE))) { if (m[1]) st.dur = durBeats(m[1]); advance(st.dur); continue; }
+      if ((m = t.match(DRUM_RE))) { if (m[2]) st.dur = durBeats(m[2]); evs.push({ beat: st.beat, keys: [m[1]], vel: vAcc(m[3]), dur: st.dur }); advance(st.dur); continue; }
+      if ((m = t.match(NOTE_RE))) {
+        if (m[3]) st.oct = +m[3];
+        if (m[4]) st.dur = durBeats(m[4]);
+        const acc = m[2] === '#' ? 1 : m[2] === '##' ? 2 : m[2] === 'b' ? -1 : m[2] === 'bb' ? -2 : 0;
+        evs.push({ beat: st.beat, keys: [12 * (st.oct + 1) + SEMI[m[1].toLowerCase()] + acc + st.tr], vel: vAcc(m[5]), dur: st.dur });
+        advance(st.dur); continue;
+      }
+      errors.push(name + ': unknown token ' + t);
+    }
+    res.tracks.push({ name, inst: T.inst, events: evs, endBeat: st.beat });
+  }
+  tempo.sort((a, b) => a.beat - b.beat || a.ord - b.ord);
+  const tmap = [];
+  for (const e of tempo) { if (tmap.length && Math.abs(tmap[tmap.length - 1].beat - e.beat) < 1e-9) tmap[tmap.length - 1] = e; else tmap.push(e); }
+  res.tempo = tmap; res.barWarnings = barWarnings; res.phraseUses = phraseUses;
+  return res;
+}
+
+const keyOrder = k => typeof k === 'number' ? k : 1000 + DRUM_NAMES.indexOf(k);
+function verifyResult(R) {
+  const errs = [];
+  let P;
+  try { P = parseMns(R.text); } catch (e) { return { errs: ['parse threw: ' + e.message], barWarnings: 0 }; }
+  errs.push(...P.errors.map(e => 'parse error: ' + e));
+  errs.push(...P.warnings.map(e => 'parse warning: ' + e));
+  const mt = [{ beat: 0, bpm: R.bpm0 }].concat(R.marks.map(m => ({ beat: m.u / R.L, bpm: m.bpm })));
+  if (mt.length !== P.tempo.length) errs.push('tempo map size ' + P.tempo.length + ' != model ' + mt.length);
+  else mt.forEach((m, i) => { if (Math.abs(m.beat - P.tempo[i].beat) > 1e-6 || Math.abs(m.bpm - P.tempo[i].bpm) > 1e-9) errs.push('tempo #' + i + ' ' + JSON.stringify(P.tempo[i]) + ' != model ' + JSON.stringify(m)); });
+  if (P.tracks.length !== R.specs.length) errs.push('track count ' + P.tracks.length + ' != model ' + R.specs.length);
+  R.specs.forEach((sp, i) => {
+    const pt = P.tracks[i];
+    if (!pt) return;
+    if (pt.name !== sp.name) errs.push('track name ' + pt.name + ' != ' + sp.name);
+    if ((pt.inst || null) !== (sp.inst || null)) errs.push('track ' + sp.name + ' instrument ' + pt.inst + ' != ' + sp.inst);
+    if (pt.events.length !== sp.events.length) errs.push('track ' + sp.name + ': ' + pt.events.length + ' events parsed, model has ' + sp.events.length);
+    let n = 0;
+    const lim = Math.min(pt.events.length, sp.events.length);
+    for (let j = 0; j < lim && n < 5; j++) {
+      const a = sp.events[j], b = pt.events[j];
+      const ka = a.notes.map(x => x.key).sort((x, y) => keyOrder(x) - keyOrder(y)).join(',');
+      const kb = b.keys.slice().sort((x, y) => keyOrder(x) - keyOrder(y)).join(',');
+      const ba = a.u / R.L;
+      if (Math.abs(ba - b.beat) > 1e-6 || ka !== kb || a.pv !== b.vel) {
+        errs.push('track ' + sp.name + ' event ' + j + ': model beat ' + ba + ' [' + ka + '] vel ' + a.pv + ' / parsed beat ' + b.beat + ' [' + kb + '] vel ' + b.vel); n++;
+      }
+    }
+    if (Math.abs(pt.endBeat - sp.endU / R.L) > 1e-6) errs.push('track ' + sp.name + ' ends at beat ' + pt.endBeat + ', model ' + sp.endU / R.L);
+  });
+  return { errs, barWarnings: P.barWarnings, phraseUses: P.phraseUses };
+}
+
+// =====================================================================
+// Synthetic MIDI (for the self-test)
+// =====================================================================
+function vlqBytes(v) { const b = [v & 0x7f]; v = Math.floor(v / 128); while (v > 0) { b.unshift((v & 0x7f) | 0x80); v = Math.floor(v / 128); } return b; }
+function writeMidi(format, ppq, tracks) {
+  const out = [];
+  const push32 = v => out.push((v >>> 24) & 255, (v >>> 16) & 255, (v >>> 8) & 255, v & 255);
+  const push16 = v => out.push((v >> 8) & 255, v & 255);
+  out.push(...'MThd'.split('').map(c => c.charCodeAt(0))); push32(6); push16(format); push16(tracks.length); push16(ppq);
+  for (const evs of tracks) {
+    const sorted = evs.map((e, i) => ({ ...e, i })).sort((a, b) => a.tick - b.tick || (a.pri || 0) - (b.pri || 0) || a.i - b.i);
+    const body = []; let last = 0, run = 0;
+    for (const e of sorted) {
+      body.push(...vlqBytes(e.tick - last)); last = e.tick;
+      const d = e.data;
+      if (d[0] < 0xF0 && d[0] === run) body.push(...d.slice(1)); // running status
+      else { body.push(...d); run = d[0] < 0xF0 ? d[0] : 0; }
+    }
+    body.push(0, 0xFF, 0x2F, 0);
+    out.push(...'MTrk'.split('').map(c => c.charCodeAt(0))); push32(body.length); out.push(...body);
+  }
+  return new Uint8Array(out).buffer;
+}
+function mulberry32(a) { return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+function makeTestMidi(kind, seed) {
+  const ppq = 480, rnd = mulberry32(seed || 1);
+  const meta = (tick, type, bytes) => ({ tick, pri: -2, data: [0xFF, type, ...vlqBytes(bytes.length), ...bytes] });
+  const tempo = (tick, bpm) => { const us = Math.round(60000000 / bpm); return meta(tick, 0x51, [(us >> 16) & 255, (us >> 8) & 255, us & 255]); };
+  const name = (s) => meta(0, 0x03, s.split('').map(c => c.charCodeAt(0)));
+  const note = (arr, ch, tick, len, p, v, offAsOn) => {
+    arr.push({ tick, data: [0x90 | ch, p, v] });
+    arr.push({ tick: tick + len, pri: -1, data: offAsOn ? [0x90 | ch, p, 0] : [0x80 | ch, p, 64] });
+  };
+  const B = ppq, bar = 4 * B;
+  const cond = [name('Test Song'), tempo(0, 120), meta(0, 0x58, [4, 2, 24, 8]), tempo(4 * bar, 140), tempo(Math.round(22.5 * B), 96.5), tempo(12 * bar, 100)];
+  cond.push(meta(14 * bar, 0x58, [3, 2, 24, 8]));
+  const mel = [name('Lead Melody'), { tick: 0, data: [0xC0, 0] }];
+  const bass = [name('Bass'), { tick: 0, data: [0xC1, 33] }];
+  const dr = [name('Drums')];
+  if (kind === 'random') {
+    for (let i = 0; i < 300; i++) {
+      const tick = Math.round(rnd() * 32 * bar / (B / 4)) * (B / 4) + Math.round((rnd() - 0.5) * 20);
+      note(mel, 0, Math.max(0, tick), Math.round(30 + rnd() * 2 * B), 20 + Math.floor(rnd() * 90), 1 + Math.floor(rnd() * 126));
+    }
+    for (let i = 0; i < 120; i++) { const tick = Math.round(rnd() * 32 * bar / (B / 3)) * (B / 3); note(bass, 1, tick, Math.round(B / 3), 28 + Math.floor(rnd() * 30), 60 + Math.floor(rnd() * 60)); }
+    for (let i = 0; i < 200; i++) { const tick = Math.round(rnd() * 32 * bar / (B / 4)) * (B / 4); note(dr, 9, tick, 20, 27 + Math.floor(rnd() * 62), 40 + Math.floor(rnd() * 87), true); }
+  } else {
+    const hum = () => Math.round((rnd() - 0.5) * 16);
+    const motif = [[0, 1, 72], [1, 0.5, 76], [1.5, 0.5, 79], [2, 1, 84], [3, 1, 71]];
+    for (let b = 0; b < 4; b++) for (const [s, l, p] of motif) note(mel, 0, b * bar + s * B + hum(), l * B - 20, p, 90);
+    const phr = [[0, 0.5, 67], [0.5, 0.5, 69], [1, 1, 71], [2, 2, 72], [4, 1, 74], [5, 1, 76], [6, 2, 77]];
+    for (const at of [4, 7]) for (const [s, l, p] of phr) note(mel, 0, at * bar + s * B + hum(), l * B - 10, p, 70 + (p % 5));
+    for (let i = 0; i < 4; i++) note(mel, 0, 6 * bar + i * B, B, 60 + i * 2, 50 + i * 20);
+    for (let i = 0; i < 12; i++) note(mel, 0, 9 * bar + Math.round(i * B / 3), Math.round(B / 3), 72 + (i % 5), 85);
+    note(mel, 0, 10 * bar, 2 * B, 60, 80); note(mel, 0, 10 * bar + B, B, 64, 80);   // overlap, different starts
+    for (const p of [48, 55, 60, 64, 67, 72, 76]) note(mel, 0, 10 * bar + 2 * B, 2 * B, p, 100); // 7-note chord
+    note(mel, 0, 11 * bar + 3 * B, 3 * B, 69, 90);                                    // crosses bar line
+    note(mel, 0, 12 * bar + 2 * B, B / 2, 100, 90); note(mel, 0, 12 * bar + 3 * B, B / 2, 30, 90);
+    for (let i = 0; i < 8; i++) note(mel, 0, 13 * bar + i * B / 2, B / 4, 74 - i, 90);
+    for (let b = 0; b < 16; b++) for (let q = 0; q < 4; q++) note(bass, 1, b * bar + q * B, B - 40, [28, 40, 35, 43][b % 4], 100);
+    for (let b = 0; b < 16; b++) for (let e = 0; e < 8; e++) {
+      const t = b * bar + e * B / 2;
+      note(dr, 9, t, 30, 42, 70, true);
+      if (e % 4 === 0) note(dr, 9, t, 30, 36, 110, true);
+      if (e % 4 === 2) note(dr, 9, t, 30, 38, 100, true);
+      if (e === 0 && b % 4 === 0) note(dr, 9, t, 30, 49, 120, true);
+    }
+  }
+  if (kind === 'format0') return writeMidi(0, ppq, [cond.concat(mel, bass, dr)]);
+  return writeMidi(1, ppq, [cond, mel, bass, dr]);
+}
+
+async function shareCode(text) {
+  const cs = new CompressionStream('deflate-raw');
+  const stream = new Blob([new TextEncoder().encode(text)]).stream().pipeThrough(cs);
+  const buf = new Uint8Array(await new Response(stream).arrayBuffer());
+  let bin = ''; for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+  return 'MNS1:' + btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+async function decodeShareCode(code) {
+  let b = code.slice(5).replace(/-/g, '+').replace(/_/g, '/'); while (b.length % 4) b += '=';
+  const bin = atob(b); const u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+  const stream = new Blob([u8]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+  return await new Response(stream).text();
+}
+
+async function selfTest(opt = {}) {
+  const files = [];
+  if (S.midi && !opt.syntheticOnly) files.push({ name: S.fileName, M: S.midi, tracks: S.tracks });
+  for (const [kind, seed] of [['song', 1], ['format0', 2], ['random', 3], ['random', 4]]) {
+    const M = parseMidi(makeTestMidi(kind, seed));
+    const tracks = buildLogical(M); tracks.forEach(t => t.ui = defaultUi(t));
+    files.push({ name: 'synthetic-' + kind + '-' + seed, M, tracks });
+  }
+  let cases = 0, failed = 0, totalErr = 0; const lines = [];
+  for (const f of files) {
+    let fFail = 0, barW = { on: 0, off: 0 }, phr = 0, rep = 0;
+    for (const mode of ['one', 'split']) for (const compress of [true, false]) for (const vel of [true, false])
+    for (const policy of ['fold', 'ext', 'keep']) for (const splitBars of [false, true]) for (const grid of ['auto', ['32t', '16t', '8'][cases % 3]]) {
+      const o = { mode, keepDrums: true, mergedInst: 'harp', grid, vel, ccMix: cases % 2 === 0, ccPan: cases % 2 === 0, normalize: cases % 4 < 2, quietFloor: cases % 3 !== 1, maxChord: (cases % 3 === 0) ? 3 : 0, policy, compress, splitBars, title: f.name };
+      cases++;
+      let R, v;
+      try { R = convertCore(f.M, f.tracks, o, f.name); v = verifyResult(R); }
+      catch (e) { v = { errs: ['exception: ' + (e.stack || e)], barWarnings: 0 }; }
+      if (v.errs.length) { failed++; fFail++; totalErr += v.errs.length; if (fFail <= 3) { console.warn('[selfTest] ' + f.name + ' ' + JSON.stringify(o), v.errs.slice(0, 8)); if (R && fFail === 1) console.log(R.text.slice(0, 3000)); } }
+      if (splitBars) barW.on += v.barWarnings; else barW.off += v.barWarnings;
+      if (R) { phr += R.phrases.length; rep += R.repeats; }
+    }
+    lines.push(f.name + ': ' + (fFail ? fFail + ' failing combos' : 'all 96 combos OK') + ' (phrases ' + phr + ', repeats ' + rep + ', bar-check warnings: ' + barW.off + ' without / ' + barW.on + ' with note splitting)');
+  }
+  // share code round trip
+  try {
+    const R = convertCore(files[files.length - 4].M, files[files.length - 4].tracks, readOptsDefaults(), 'x');
+    const code = await shareCode(R.text); const back = await decodeShareCode(code);
+    lines.push('share code round trip: ' + (back === R.text ? 'OK' : 'MISMATCH') + ' (' + R.text.length + ' chars -> ' + code.length + ' chars)');
+    if (back !== R.text) failed++;
+  } catch (e) { lines.push('share code round trip: ERROR ' + e.message); failed++; }
+  const summary = 'selfTest: ' + cases + ' conversions, ' + failed + ' failed, ' + totalErr + ' mismatches\n' + lines.join('\n');
+  (failed ? console.warn : console.log)(summary);
+  return { cases, failed, mismatches: totalErr, summary };
+}
+window.selfTest = selfTest;
+
+// =====================================================================
+// Preview (WebAudio)
+// =====================================================================
+const VOICES = {
+  harp:   { parts: [[1, 'triangle', 1], [2, 'sine', 0.25]], dec: 0.7 },
+  pling:  { parts: [[1, 'sine', 1], [2, 'sine', 0.5], [4, 'sine', 0.15]], dec: 0.9 },
+  bass:   { parts: [[1, 'triangle', 1], [2, 'sine', 0.3]], dec: 0.5, lp: 1200 },
+  guitar: { parts: [[1, 'sawtooth', 0.6], [2, 'triangle', 0.3]], dec: 0.45, lp: 2200 },
+  banjo:  { parts: [[1, 'sawtooth', 0.5], [3, 'sine', 0.2]], dec: 0.3, lp: 3500 },
+  flute:  { parts: [[1, 'sine', 1], [2, 'sine', 0.12]], dec: 0.5, att: 0.03 },
+  bell:   { parts: [[1, 'sine', 1], [2.76, 'sine', 0.35], [5.4, 'sine', 0.15]], dec: 1.2 },
+  chime:  { parts: [[1, 'sine', 1], [2.01, 'sine', 0.4], [3.9, 'sine', 0.2]], dec: 1.8 },
+  xylophone: { parts: [[1, 'sine', 1], [3, 'sine', 0.3]], dec: 0.25 },
+  iron_xylophone: { parts: [[1, 'sine', 1], [4, 'sine', 0.3]], dec: 0.8 },
+  cow_bell: { parts: [[1, 'square', 0.4], [1.5, 'square', 0.3]], dec: 0.3, lp: 3000 },
+  didgeridoo: { parts: [[1, 'sawtooth', 0.8]], dec: 0.5, lp: 600 },
+  bit:    { parts: [[1, 'square', 0.5]], dec: 0.3 },
+};
+// =====================================================================
+// Game sounds: the preview plays the real note-block samples. The octave pack comes from its public URL (the same
+// file the server sends players); the base sounds come from the user's own Minecraft assets folder, picked once and
+// kept in this browser. Choice of file, pitch and volume follow the plugin (SoundMapper, Conductor, loudness.yml).
+// The synth voices above are kept for rendering our own instruments later; the preview no longer uses them.
+// =====================================================================
+const PACK_URL = 'https://raw.githubusercontent.com/koca2000/NoteBlockAPI/master/Instruments.zip';
+const GAME_LOW = { harp: 54, bass: 30, guitar: 42, flute: 66, bell: 78, chime: 78, xylophone: 78, iron_xylophone: 54,
+  cow_bell: 66, didgeridoo: 30, bit: 54, banjo: 54, pling: 54 };
+const VANILLA_FILE = { harp: 'harp2', bass: 'bassattack', basedrum: 'bd', snare: 'snare', hat: 'hat', pling: 'pling',
+  banjo: 'banjo', bell: 'bell', bit: 'bit', chime: 'icechime', cow_bell: 'cow_bell', didgeridoo: 'didgeridoo',
+  flute: 'flute', guitar: 'guitar', iron_xylophone: 'iron_xylophone', xylophone: 'xylobone' };
+const DRUM_SOUND = { kick: ['basedrum', 0.75], snare: ['snare', 1.0], rim: ['snare', 1.6], clap: ['snare', 1.35],
+  hat: ['hat', 1.0], phat: ['hat', 0.8], ohat: ['hat', 0.65], tom1: ['basedrum', 1.1], tom2: ['basedrum', 1.35],
+  tom3: ['basedrum', 1.6], crash: ['snare', 0.55], ride: ['hat', 1.4], cowbell: ['cow_bell', 1.0], tamb: ['hat', 1.8],
+  click: ['hat', 2.0] };
+// plugin/resources/loudness.yml (dB); target -22 = playback.loudness-target; drums not matched by default.
+const LOUD_PACK = { harp: -22, 'harp_-2': -25.4, 'harp_-1': -20.7, harp_1: -30.4, bass: -16.7, 'bass_-2': -14.5,
+  'bass_-1': -13.4, bass_1: -21.1, bass_2: -26.1, guitar: -22.5, 'guitar_-2': -24.8, 'guitar_-1': -18.6, guitar_1: -27.8,
+  flute: -18.5, 'flute_-2': -14.5, 'flute_-1': -14.5, flute_1: -21.8, bell: -24.9, 'bell_-2': -18, 'bell_-1': -21.9,
+  bell_1: -29.2, chime: -26, 'chime_-2': -25.1, 'chime_-1': -24.9, chime_1: -32.7, xylophone: -28.8, 'xylophone_-2': -17.4,
+  'xylophone_-1': -24.3, xylophone_1: -33.8, iron_xylophone: -18.9, 'iron_xylophone_-2': -13.1, 'iron_xylophone_-1': -13.3,
+  iron_xylophone_1: -23.3, cow_bell: -17.6, 'cow_bell_-2': -7.3, 'cow_bell_-1': -11.6, cow_bell_1: -17.6, didgeridoo: -18.5,
+  'didgeridoo_-2': -17.8, 'didgeridoo_-1': -17.2, didgeridoo_1: -24.5, bit: -29.5, 'bit_-2': -24.5, 'bit_-1': -24.1,
+  bit_1: -34, banjo: -19.3, 'banjo_-2': -9.3, 'banjo_-1': -13.8, banjo_1: -22.8, pling: -17.6, 'pling_-2': -14.5,
+  'pling_-1': -13.7, pling_1: -21.5 };
+const LOUD_VANILLA = { harp: -22, bass: -16.7, guitar: -23.4, flute: -18.6, bell: -25.1, chime: -26, xylophone: -29.6,
+  iron_xylophone: -18.9, cow_bell: -17.5, didgeridoo: -18.4, bit: -26.8, banjo: -21.2, pling: -17.6 };
+const LOUD_TARGET = -22;
+const VELOCITY_CURVE = 1.4; // plugin config playback.velocity-curve
+const GS = { synth: null, pack: null, vanilla: null, buf: new Map(), ready: false };
+// Minstrel's synth pack (tools/render-synth.py), the same zip the plugin sends players; served next to this page.
+const SYNTH_URL = 'minstrel-synth.zip';
+const SYNTH_DRUMS = new Set(['kick', 'snare', 'rim', 'clap', 'hat', 'phat', 'ohat', 'tom1', 'tom2', 'tom3', 'crash', 'ride', 'cowbell', 'tamb', 'click']);
+const sndMode = () => $('sndMode').value;
+
+// --- tiny IndexedDB cache, so the sounds are picked/downloaded only once ---
+function idb() { return new Promise((ok, no) => { const r = indexedDB.open('minstrel-sounds', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); }); }
+async function idbGet(k) { try { const d = await idb(); return await new Promise(ok => { const q = d.transaction('kv').objectStore('kv').get(k); q.onsuccess = () => ok(q.result); q.onerror = () => ok(undefined); }); } catch (e) { return undefined; } }
+async function idbSet(k, v) { try { const d = await idb(); await new Promise(ok => { const t = d.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, k); t.oncomplete = ok; t.onerror = ok; }); } catch (e) {} }
+
+/** Minimal zip reader: returns Map(path -> Uint8Array) for the files keep() accepts. */
+async function unzip(ab, keep) {
+  const u8 = new Uint8Array(ab), dv = new DataView(ab), td = new TextDecoder();
+  let e = u8.length - 22; while (e >= 0 && dv.getUint32(e, true) !== 0x06054b50) e--;
+  if (e < 0) throw new Error('not a zip file');
+  const n = dv.getUint16(e + 10, true); let p = dv.getUint32(e + 16, true); const out = new Map();
+  for (let i = 0; i < n; i++) {
+    if (dv.getUint32(p, true) !== 0x02014b50) throw new Error('bad zip directory');
+    const method = dv.getUint16(p + 10, true), csize = dv.getUint32(p + 20, true), nlen = dv.getUint16(p + 28, true);
+    const xlen = dv.getUint16(p + 30, true), clen = dv.getUint16(p + 32, true), loff = dv.getUint32(p + 42, true);
+    const name = td.decode(u8.subarray(p + 46, p + 46 + nlen)); p += 46 + nlen + xlen + clen;
+    if (!keep(name)) continue;
+    const start = loff + 30 + dv.getUint16(loff + 26, true) + dv.getUint16(loff + 28, true);
+    const data = u8.subarray(start, start + csize);
+    if (method === 0) out.set(name, data.slice());
+    else if (method === 8) out.set(name, new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer()));
+  }
+  return out;
+}
+/** Octave pack -> Map(event -> ogg bytes), using the pack's own sounds.json (event names like harp_1). */
+async function loadPack() {
+  let ev = await idbGet('pack');
+  if (!ev) {
+    const r = await fetch(PACK_URL); if (!r.ok) throw new Error('octave pack download failed (' + r.status + ')');
+    const files = await unzip(await r.arrayBuffer(), n => n.endsWith('sounds.json') || /note_block\/[^/]+\.ogg$/.test(n));
+    const sj = JSON.parse(new TextDecoder().decode(files.get('assets/minecraft/sounds.json')));
+    ev = {};
+    for (const [k, v] of Object.entries(sj)) {
+      if (!k.startsWith('block.note_block.')) continue;
+      const s0 = v.sounds && v.sounds[0]; const name = typeof s0 === 'string' ? s0 : s0 && s0.name;
+      const b = name && files.get('assets/minecraft/sounds/' + name + '.ogg');
+      if (b) ev[k.slice('block.note_block.'.length)] = b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
+    }
+    await idbSet('pack', ev);
+  }
+  return ev;
+}
+/** Synth pack -> {name: ogg bytes}, e.g. harp_-1, drum_kick. Not cached: it ships with the page. */
+async function loadSynth() {
+  const r = await fetch(SYNTH_URL); if (!r.ok) throw new Error('synth pack missing (' + r.status + ')');
+  const files = await unzip(await r.arrayBuffer(), n => /sounds\/synth\/[^/]+\.ogg$/.test(n));
+  const out = {};
+  for (const [n, b] of files) out[n.split('/').pop().slice(0, -4)] = b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
+  return out;
+}
+/** Reads the 16 note-block sounds from a Minecraft assets folder (indexes/*.json + objects/xx/hash). */
+async function vanillaFromFiles(list) {
+  const byPath = new Map(); for (const f of list) byPath.set((f.webkitRelativePath || f.name).replace(/\\/g, '/'), f);
+  const find = suffix => { for (const [k, f] of byPath) if (k.endsWith(suffix)) return f; return null; };
+  const indexes = [...byPath.keys()].filter(k => /(^|\/)indexes\/[^/]+\.json$/.test(k))
+    .sort((a, b) => (parseFloat(b.split('/').pop()) || 0) - (parseFloat(a.split('/').pop()) || 0));
+  for (const ix of indexes) {
+    let objs; try { objs = JSON.parse(await byPath.get(ix).text()).objects; } catch (e) { continue; }
+    if (!objs || !objs['minecraft/sounds/note/harp2.ogg']) continue;
+    const out = {};
+    for (const [ev, file] of Object.entries(VANILLA_FILE)) {
+      const o = objs['minecraft/sounds/note/' + file + '.ogg']; if (!o) continue;
+      const f = find('objects/' + o.hash.slice(0, 2) + '/' + o.hash); if (f) out[ev] = await f.arrayBuffer();
+    }
+    if (Object.keys(out).length >= 16) return out;
+  }
+  throw new Error('no Minecraft note-block sounds found in that folder; pick the "assets" folder that holds indexes and objects');
+}
+/** Same, through the directory picker: reads only the files it needs instead of listing everything. */
+async function vanillaFromHandle(dir) {
+  const sub = async (d, name) => { try { return await d.getDirectoryHandle(name); } catch (e) { return null; } };
+  const ixDir = await sub(dir, 'indexes'), objDir = await sub(dir, 'objects');
+  if (!ixDir || !objDir) throw new Error('that folder has no indexes/objects; pick the Minecraft "assets" folder');
+  const names = []; for await (const [n, h] of ixDir.entries()) if (h.kind === 'file' && n.endsWith('.json')) names.push(n);
+  names.sort((a, b) => (parseFloat(b) || 0) - (parseFloat(a) || 0));
+  for (const n of names) {
+    let objs; try { objs = JSON.parse(await (await (await ixDir.getFileHandle(n)).getFile()).text()).objects; } catch (e) { continue; }
+    if (!objs || !objs['minecraft/sounds/note/harp2.ogg']) continue;
+    const out = {};
+    for (const [ev, file] of Object.entries(VANILLA_FILE)) {
+      const o = objs['minecraft/sounds/note/' + file + '.ogg']; if (!o) continue;
+      try { const d2 = await objDir.getDirectoryHandle(o.hash.slice(0, 2)); out[ev] = await (await (await d2.getFileHandle(o.hash)).getFile()).arrayBuffer(); } catch (e) {}
+    }
+    if (Object.keys(out).length >= 16) return out;
+  }
+  throw new Error('no Minecraft note-block sounds found in that folder');
+}
+function sndStatus(text, ok) { const el = $('sndStatus'); el.textContent = text; el.className = ok ? '' : 'muted'; }
+function sndRefresh() {
+  const mode = sndMode();
+  if (mode === 'synth') {
+    GS.ready = !!GS.synth;
+    $('sndHelp').hidden = true; $('sndPick').hidden = !!GS.vanilla;
+    $('sndPick').textContent = 'Load game sounds...';
+    sndStatus(!GS.ready ? 'Loading the Minstrel instruments...' : 'Minstrel instruments ready (' + Object.keys(GS.synth).length
+      + ' sounds).' + (GS.vanilla ? ' Vanilla sounds ready too.' : ' Tracks set to vanilla instruments stay silent until you load the game sounds.'), GS.ready);
+  } else {
+    GS.ready = !!(GS.vanilla && (mode === 'vanilla' || GS.pack));
+    $('sndHelp').hidden = !!GS.vanilla; $('sndPick').hidden = false;
+    $('sndPick').textContent = GS.vanilla ? 'Reload game sounds...' : 'Load game sounds...';
+    if (GS.ready) sndStatus('Vanilla sounds ready: ' + Object.keys(GS.vanilla).length + ' base sounds' + (mode === 'pack' ? ' + ' + Object.keys(GS.pack).length + ' octave-pack sounds.' : '.'), true);
+    else if (!GS.vanilla) sndStatus('Vanilla base sounds needed: click "Load game sounds".', false);
+    else sndStatus(GS.packErr ? 'Could not get the octave pack: ' + GS.packErr : 'Downloading the octave pack...', false);
+  }
+  if (S.result) $('play').disabled = !S.result.preview.length;
+}
+async function sndInit() {
+  sndWire();
+  try { GS.vanilla = (await idbGet('vanilla')) || null; } catch (e) {}
+  sndRefresh();
+  try { GS.synth = await loadSynth(); } catch (e) { GS.synthErr = e.message; }
+  sndRefresh();
+  if (GS.synthErr && sndMode() === 'synth') sndStatus('Could not load the Minstrel instruments: ' + GS.synthErr, false);
+  try { GS.pack = await loadPack(); } catch (e) { GS.packErr = e.message; }
+  sndRefresh();
+}
+async function sndUse(vanilla) { GS.vanilla = vanilla; GS.buf.clear(); await idbSet('vanilla', vanilla); sndRefresh(); }
+function sndWire() {
+$('sndPick').addEventListener('click', async () => {
+  if (window.showDirectoryPicker) {
+    try { const d = await window.showDirectoryPicker({ id: 'mc-assets' }); sndStatus('Reading...', false); await sndUse(await vanillaFromHandle(d)); }
+    catch (e) { if (e.name !== 'AbortError') sndStatus(e.message, false); }
+  } else $('sndDir').click();
+});
+$('sndDir').addEventListener('change', async e => {
+  try { sndStatus('Reading...', false); await sndUse(await vanillaFromFiles(e.target.files)); } catch (err) { sndStatus(err.message, false); }
+});
+$('sndMode').addEventListener('change', () => { sndRefresh(); if (P.playing) { if (GS.ready) previewPlay(previewPos()); else previewStop(); } });
+}
+
+/** Same choice as the plugin's SoundMapper (fold policy): event name + index in its 25-semitone window. */
+function gameResolve(inst, midi, pack) {
+  const low = GAME_LOW[inst] ?? 54, oct = inst === 'bass' ? [-2, -1, 1, 2] : [-2, -1, 1];
+  const direct = m => {
+    const r = m - low;
+    if (r >= 0 && r <= 24) return { ev: inst, idx: r };
+    if (pack) { const k = Math.floor(r / 24); if (k !== 0 && oct.includes(k)) return { ev: inst + '_' + k, idx: r - 24 * k }; }
+    return null;
+  };
+  let d = direct(midi); if (d) return d;
+  const c = low + 12; let m = midi;
+  for (let i = 0; i < 12; i++) { m += m < c ? 12 : -12; d = direct(m); if (d) return d; }
+  return null;
+}
+function gameBuffer(ev, mode) {
+  const key = mode + ':' + ev;
+  if (GS.buf.has(key)) return GS.buf.get(key);
+  const raw = mode === 'synth' ? GS.synth[ev] : mode === 'pack' && GS.pack[ev] ? GS.pack[ev] : GS.vanilla[ev];
+  if (!raw) { GS.buf.set(key, null); return null; }
+  const pr = P.ctx.decodeAudioData(raw.slice(0)).then(b => { GS.buf.set(key, b); return b; }, () => null);
+  GS.buf.set(key, pr); return pr;
+}
+function synthNote(inst, midi) {
+  // same as the plugin's SoundMapper: nearest recording, else fold by octaves toward the instrument's middle
+  const c0 = (GAME_LOW[inst] ?? 54) + 12;
+  let m = midi;
+  for (let i = 0; i < 12 && (m < SYNTH_LOW - SYNTH_STEP / 2 || m > SYNTH_HIGH + SYNTH_STEP / 2); i++) m += m < c0 ? 12 : -12;
+  const centre = Math.max(SYNTH_LOW, Math.min(SYNTH_HIGH, SYNTH_LOW + SYNTH_STEP * Math.round((m - SYNTH_LOW) / SYNTH_STEP)));
+  return { ev: inst + '_' + centre, pitch: Math.pow(2, (m - centre) / 12) };
+}
+function playGame(e, when) {
+  const mode = sndMode(), pack = mode !== 'vanilla', custom = isCustom(e.inst) && mode === 'synth';
+  const inst = baseInst(e.inst);
+  let ev, pitch, level = Math.pow(e.v / 127, VELOCITY_CURVE), bufMode = custom ? 'synth' : pack ? 'pack' : 'vanilla';
+  if (e.drum && custom) { ev = 'drum_' + (SYNTH_DRUMS.has(e.drum) ? e.drum : 'hat'); pitch = 1; }
+  else if (e.drum) { const d = DRUM_SOUND[e.drum] || DRUM_SOUND.hat; ev = d[0]; pitch = d[1]; }
+  else if (custom) { const r = synthNote(inst, e.p); ev = r.ev; pitch = r.pitch; } // rendered at the target level
+  else {
+    const r = gameResolve(inst, e.p, pack); if (!r) return;
+    ev = r.ev; pitch = Math.pow(2, (r.idx - 12) / 12);
+    const db = (pack ? LOUD_PACK[ev] : LOUD_VANILLA[ev]) ?? LOUD_VANILLA[ev] ?? LOUD_PACK[ev];
+    if (db != null) level *= Math.pow(10, (LOUD_TARGET - db) / 20);
+  }
+  const vol = Math.min(1, level);
+  const start = b => {
+    if (!b || !P.playing) return;
+    const src = P.ctx.createBufferSource(); src.buffer = b; src.playbackRate.value = pitch;
+    const g = P.ctx.createGain(); g.gain.value = vol; src.connect(g);
+    if (e.pan && P.ctx.createStereoPanner) { const pn = P.ctx.createStereoPanner(); pn.pan.value = e.pan / 100; g.connect(pn); pn.connect(P.master); }
+    else g.connect(P.master);
+    src.start(Math.max(P.ctx.currentTime, when));
+  };
+  if (bufMode !== 'synth' && !GS.vanilla) return; // vanilla sounds not loaded yet
+  const b = gameBuffer(ev, bufMode);
+  if (b && typeof b.then === 'function') b.then(start); else start(b);
+}
+
+const P = { ctx: null, master: null, noise: null, playing: false, list: [], idx: 0, t0: 0, timer: null, srcsOf: null, end: 0 };
+function audioInit() {
+  if (P.ctx) return;
+  const ctx = new (window.AudioContext || window.webkitAudioContext)();
+  // Like the game's audio library (OpenAL Soft), only a limiter on the output: no compression that would tidy the mix.
+  const comp = ctx.createDynamicsCompressor(); comp.threshold.value = -1; comp.knee.value = 0; comp.ratio.value = 20;
+  comp.attack.value = 0.002; comp.release.value = 0.1; comp.connect(ctx.destination);
+  const m = ctx.createGain(); m.gain.value = previewVolume(); m.connect(comp);
+  const nb = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate); const d = nb.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  Object.assign(P, { ctx, master: m, comp, noise: nb });
+}
+function envGain(when, peak, att, dec) {
+  const g = P.ctx.createGain();
+  g.gain.setValueAtTime(0.0001, when); g.gain.exponentialRampToValueAtTime(Math.max(0.0002, peak), when + att);
+  g.gain.exponentialRampToValueAtTime(0.0001, when + att + dec);
+  return g;
+}
+function playNote(voice, p, vel, when) {
+  const def = VOICES[voice] || VOICES.harp, ctx = P.ctx, f = 440 * Math.pow(2, (p - 69) / 12);
+  const att = def.att || 0.004, total = att + def.dec + 0.05;
+  const g = envGain(when, 0.22 * Math.pow(vel / 127, 1.4), att, def.dec);
+  if (def.lp) { const bq = ctx.createBiquadFilter(); bq.type = 'lowpass'; bq.frequency.value = def.lp; g.connect(bq); bq.connect(P.master); }
+  else g.connect(P.master);
+  for (const [mul, type, amp] of def.parts) {
+    if (f * mul > 18000) continue;
+    const o = ctx.createOscillator(); o.type = type; o.frequency.value = f * mul;
+    const ga = ctx.createGain(); ga.gain.value = amp; o.connect(ga); ga.connect(g); o.start(when); o.stop(when + total);
+  }
+}
+function noiseHit(when, dur, amp, type, freq, q) {
+  const ctx = P.ctx, src = ctx.createBufferSource(); src.buffer = P.noise;
+  const f = ctx.createBiquadFilter(); f.type = type; f.frequency.value = freq; if (q) f.Q.value = q;
+  const g = envGain(when, amp, 0.002, dur); src.connect(f); f.connect(g); g.connect(P.master);
+  src.start(when, Math.random() * 0.5); src.stop(when + dur + 0.05);
+}
+function toneHit(when, f0, f1, dur, amp, type) {
+  const ctx = P.ctx, o = ctx.createOscillator(); o.type = type || 'sine';
+  o.frequency.setValueAtTime(f0, when); o.frequency.exponentialRampToValueAtTime(f1, when + dur);
+  const g = envGain(when, amp, 0.002, dur); o.connect(g); g.connect(P.master); o.start(when); o.stop(when + dur + 0.05);
+}
+function playDrum(name, vel, when) {
+  const a = 0.45 * Math.pow(vel / 127, 1.2);
+  switch (name) {
+    case 'kick': toneHit(when, 150, 45, 0.2, a * 1.4); break;
+    case 'snare': noiseHit(when, 0.15, a, 'bandpass', 1800, 0.8); toneHit(when, 220, 160, 0.08, a * 0.5); break;
+    case 'rim': toneHit(when, 1700, 1600, 0.03, a * 0.6, 'square'); break;
+    case 'clap': noiseHit(when, 0.12, a, 'bandpass', 1200, 1.5); break;
+    case 'hat': noiseHit(when, 0.05, a * 0.5, 'highpass', 7000); break;
+    case 'phat': noiseHit(when, 0.07, a * 0.4, 'highpass', 6000); break;
+    case 'ohat': noiseHit(when, 0.3, a * 0.45, 'highpass', 6500); break;
+    case 'tom1': toneHit(when, 110, 70, 0.25, a); break;
+    case 'tom2': toneHit(when, 150, 100, 0.22, a); break;
+    case 'tom3': toneHit(when, 200, 140, 0.2, a); break;
+    case 'crash': noiseHit(when, 1.0, a * 0.5, 'highpass', 4500); break;
+    case 'ride': noiseHit(when, 0.5, a * 0.3, 'highpass', 6000); toneHit(when, 3000, 2900, 0.4, a * 0.08); break;
+    case 'cowbell': toneHit(when, 560, 555, 0.2, a * 0.3, 'square'); toneHit(when, 845, 840, 0.2, a * 0.25, 'square'); break;
+    case 'tamb': noiseHit(when, 0.15, a * 0.4, 'highpass', 8000); break;
+    default: toneHit(when, 2000, 1900, 0.02, a * 0.5); break;
+  }
+}
+function audible(srcs) {
+  const anySolo = S.tracks.some(t => t.ui.include && t.ui.solo);
+  for (const t of srcs) { if (anySolo ? t.ui.solo : !t.ui.mute) return true; }
+  return false;
+}
+function firstAt(list, t) { // index of the first event at or after t (binary search)
+  let lo = 0, hi = list.length;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (list[mid].t < t - 1e-6) lo = mid + 1; else hi = mid; }
+  return lo;
+}
+/** Slider 0-100 % -> gain. Squared so the slider feels even to the ear; 100 % = the old fixed level x 1.4. */
+function previewVolume() { const v = +$('vol').value / 100; return v * v * 1.4; }
+function silenceScheduled() { // fade out and detach voices that are already scheduled
+  if (!P.ctx || !P.master) return;
+  const old = P.master, out = P.comp;
+  try { old.gain.setTargetAtTime(0, P.ctx.currentTime, 0.02); } catch (e) {}
+  const m = P.ctx.createGain(); m.gain.value = previewVolume(); m.connect(out); P.master = m;
+  setTimeout(() => { try { old.disconnect(); } catch (e) {} }, 300);
+}
+function previewPos() { return P.playing ? Math.max(0, P.ctx.currentTime - P.t0) : (P.pos || 0); }
+function showPos(t) {
+  const sk = $('seek');
+  if (!P.dragging) sk.value = t;
+  $('pos').textContent = fmtTime(t * 1000) + ' / ' + fmtTime(P.end * 1000);
+}
+function previewPlay(from) {
+  if (!S.result || !S.result.preview.length) return;
+  if (!GS.ready) { flash(sndMode() === 'synth' ? 'The Minstrel instruments are still loading.' : 'Load the game sounds first (Preview section).'); return; }
+  if (typeof from !== 'number') from = (P.pos || 0) >= S.result.durationMs / 1000 - 0.05 ? 0 : (P.pos || 0);
+  if (P.timer) clearInterval(P.timer);
+  silenceScheduled();
+  audioInit(); P.ctx.resume();
+  P.list = S.result.preview; P.end = S.result.durationMs / 1000;
+  P.idx = firstAt(P.list, from); P.t0 = P.ctx.currentTime + 0.08 - from; P.playing = true; P.pos = from;
+  hlClear();
+  P.timer = setInterval(previewTick, 40); previewTick(); hlStart();
+  $('stop').disabled = false; $('play').textContent = 'Restart';
+}
+function previewTick() {
+  if (!P.playing) return;
+  const now = P.ctx.currentTime, horizon = now - P.t0 + 0.25;
+  while (P.idx < P.list.length && P.list[P.idx].t <= horizon) {
+    const e = P.list[P.idx++];
+    if (!audible(e.srcs)) continue;
+    const when = Math.max(now, P.t0 + e.t);
+    playGame(e, when);
+    if (HL.on) HL.queue.push({ when, srcs: e.srcs, v: e.v });
+  }
+  const el = Math.min(P.end, Math.max(0, now - P.t0));
+  P.pos = el; showPos(el);
+  if (P.idx >= P.list.length && now - P.t0 > P.end + 1.5) { previewStop(); P.pos = 0; showPos(0); $('play').textContent = 'Play'; }
+}
+/**
+ * Track highlighting: previewTick schedules notes up to 0.25 s ahead, so hits wait in a queue until the audio clock
+ * reaches them, then light their tracks' rows (brighter for louder notes) and fade over HL.fade seconds.
+ */
+const HL = { on: localStorage.getItem('minstrel.highlight') !== 'off', queue: [], lit: new Map(), raf: 0, fade: 0.18 };
+function hlFrame() {
+  HL.raf = 0;
+  if (!P.ctx) return;
+  const now = P.ctx.currentTime;
+  let i = 0;
+  for (; i < HL.queue.length && HL.queue[i].when <= now; i++) {
+    const h = HL.queue[i], amt = 0.45 + 0.55 * (h.v / 127);
+    for (const t of h.srcs) { const o = HL.lit.get(t); if (!o || o.at < h.when || o.amt < amt) HL.lit.set(t, { at: h.when, amt }); }
+  }
+  if (i) HL.queue.splice(0, i);
+  for (const [t, o] of HL.lit) {
+    const k = Math.max(0, 1 - (now - o.at) / HL.fade) * o.amt;
+    if (t.row) t.row.style.setProperty('--hit', k.toFixed(3));
+    if (k <= 0) HL.lit.delete(t);
+  }
+  if (P.playing || HL.queue.length || HL.lit.size) HL.raf = requestAnimationFrame(hlFrame);
+}
+function hlStart() { if (HL.on && !HL.raf) HL.raf = requestAnimationFrame(hlFrame); }
+function hlClear() {
+  HL.queue.length = 0;
+  for (const t of HL.lit.keys()) if (t.row) t.row.style.setProperty('--hit', '0');
+  HL.lit.clear();
+  if (HL.raf) { cancelAnimationFrame(HL.raf); HL.raf = 0; }
+}
+function hlSet(on) {
+  HL.on = on; localStorage.setItem('minstrel.highlight', on ? 'on' : 'off');
+  const b = $('hlToggle'); b.setAttribute('aria-pressed', String(on)); b.textContent = 'Highlight playing tracks: ' + (on ? 'on' : 'off');
+  if (on) { if (P.playing) hlStart(); } else hlClear();
+}
+function previewStop() {
+  hlClear();
+  if (P.timer) clearInterval(P.timer);
+  if (P.playing) P.pos = previewPos();
+  P.timer = null; P.playing = false;
+  silenceScheduled();
+  $('stop').disabled = true; $('play').textContent = (P.pos || 0) > 0 ? 'Resume' : 'Play';
+}
+/** Jump to t seconds; keeps playing if it was playing. */
+function previewSeek(t) {
+  t = Math.max(0, Math.min(t, P.end || 0));
+  if (P.playing) previewPlay(t); else { P.pos = t; showPos(t); $('play').textContent = t > 0 ? 'Resume' : 'Play'; }
+}
+
+// =====================================================================
+// UI
+// =====================================================================
+const $ = id => document.getElementById(id);
+document.addEventListener('DOMContentLoaded', () => { hlSet(HL.on); $('hlToggle').addEventListener('click', () => hlSet(!HL.on)); });
+const S = { midi: null, tracks: [], fileName: '', result: null };
+
+function readOptsDefaults() {
+  return { mode: 'one', keepDrums: true, mergedInst: 'harp', grid: 'auto', vel: true, maxChord: 0, policy: 'ext', compress: true, splitBars: false, title: 'Test' };
+}
+function readOpts() {
+  return {
+    mode: document.querySelector('input[name=mode]:checked').value,
+    keepDrums: $('keepDrums').checked, mergedInst: $('mergedInst').value, grid: $('grid').value,
+    vel: $('vel').checked, ccMix: $('ccMix').checked, ccPan: $('ccPan').checked, normalize: $('normalize').checked, quietFloor: $('quietFloor').checked, maxChord: +$('maxChord').value, policy: $('policy').value,
+    compress: $('compress').checked, splitBars: $('splitBars').checked,
+    title: $('title').value.trim() || $('title').placeholder,
+  };
+}
+fillInstSelect($('mergedInst'), false); $('mergedInst').value = 'custom_harp';
+
+let convTimer = null;
+function scheduleConvert() { clearTimeout(convTimer); convTimer = setTimeout(runConvert, 120); }
+function runConvert() {
+  if (!S.midi) return;
+  const wasPlaying = P.playing, at = previewPos();
+  if (P.timer) clearInterval(P.timer);
+  P.timer = null; P.playing = false;
+  const o = readOpts();
+  $('oneOpts').style.display = o.mode === 'one' ? '' : 'none';
+  let R;
+  try { R = convertCore(S.midi, S.tracks, o, S.fileName); }
+  catch (e) { console.error(e); $('status').textContent = 'Conversion failed: ' + e.message; return; }
+  S.result = R;
+  $('out').value = R.text;
+  $('gridInfo').textContent = o.grid === 'auto' ? '→ ' + R.grid.label : '';
+  ['copy', 'dl', 'share'].forEach(id => $(id).disabled = false);
+  $('play').disabled = !R.preview.length;
+  P.end = R.durationMs / 1000; P.pos = Math.min(at, P.end);
+  $('seek').max = P.end.toFixed(1); $('seek').disabled = !R.preview.length;
+  if (wasPlaying && R.preview.length) previewPlay(P.pos); else { silenceScheduled(); showPos(P.pos); $('stop').disabled = true; }
+  syncInstSelects();
+  renderReport(R, o);
+}
+function renderReport(R, o) {
+  const st = $('stats'); st.innerHTML = '';
+  const stat = (v, l) => { const d = document.createElement('div'); d.className = 'stat'; d.innerHTML = '<b></b><span></span>'; d.firstChild.textContent = v; d.lastChild.textContent = l; st.appendChild(d); };
+  stat(R.text.length.toLocaleString(), 'characters');
+  stat(R.noteCount.toLocaleString(), 'notes');
+  stat(fmtTime(R.durationMs), 'duration');
+  stat(R.specs.length, 'tracks');
+  stat(R.repeats + ' / ' + R.phrases.length, 'repeats / phrases');
+  const ul = $('warnList'); ul.innerHTML = '';
+  const li = (text, cls) => { const e = document.createElement('li'); e.textContent = text; if (cls) e.className = cls; ul.appendChild(e); };
+  li('Grid ' + R.grid.label + ', tempo ' + fmtNum(R.bpm0) + ' BPM' + (R.marks.length ? ' with ' + R.marks.length + ' tempo change(s)' : '') + ', time ' + R.head.n + '/' + R.head.d + '.', 'muted');
+  if (R.text.length > 15000) li('This text is ' + R.text.length.toLocaleString() + ' characters; the in-game score box holds 15,000. Use "Copy share code" and paste that instead.', 'w');
+  for (const w of R.warnings) li(w.text, w.cls);
+  if (R.close) li(R.close + ' note(s) start less than 50 ms after the previous one in the same track and will sound together in-game: ' +
+    R.specs.map((s, i) => R.closeByTrack[i] ? s.name + ' ' + R.closeByTrack[i] : null).filter(Boolean).join(', ') + '.', 'w');
+  else li('No notes closer than 50 ms.', 'ok');
+  R.specs.forEach(sp => {
+    if (sp.drum || !sp.win) return;
+    if (!sp.outBefore) { li(sp.name + ' (' + (sp.inst || o.mergedInst) + ' ' + noteName(sp.win[0]) + '–' + noteName(sp.win[1]) + '): all notes inside the window.', 'ok'); return; }
+    const label = o.policy === 'fold' ? 'folded, 0 left outside' : o.policy === 'ext' ? sp.outAfter + ' beyond the extended range (4 octaves down, 2 up)' : sp.outAfter + ' left outside (the plugin folds them)';
+    li(sp.name + ' (' + (sp.inst || o.mergedInst) + ' ' + noteName(sp.win[0]) + '–' + noteName(sp.win[1]) + '): ' + sp.outBefore + ' note(s) outside the window before, ' + label + '.', (o.policy !== 'fold' && sp.outAfter) ? 'w' : '');
+  });
+  R.specs.forEach(sp => { if (sp.dropped) li(sp.name + ': ' + sp.dropped + ' chord note(s) dropped by the max chord size.', 'w'); });
+  const crossed = R.specs.reduce((a, s) => a + s.crossed, 0);
+  if (crossed && !o.splitBars) li(crossed + ' bar line(s) fall inside a note and are left out; the in-game bar check will warn there. "Split notes at bar lines" avoids that without changing the sound.', 'muted');
+}
+const curMode = () => document.querySelector('input[name=mode]:checked').value;
+/** Instrument column: the track's own choice in split mode; the shared sound in one-instrument mode. */
+function syncInstSelects() {
+  const one = curMode() === 'one';
+  document.querySelectorAll('#tracks select[data-track]').forEach(sel => {
+    const t = S.tracks[+sel.dataset.track]; if (!t) return;
+    sel.value = one && !isDrumInst(t.ui.inst) ? $('mergedInst').value : t.ui.inst;
+    sel.title = one && !isDrumInst(t.ui.inst) ? 'One instrument mode: all melodic tracks share this sound'
+      : (t.autoWhy && t.ui.inst === t.autoInst ? 'Picked automatically: ' + t.autoWhy + '. Change it to override.' : '');
+  });
+}
+function renderTracks() {
+  const tb = $('tracks').querySelector('tbody'); tb.innerHTML = '';
+  if (!S.tracks.length) { tb.innerHTML = '<tr><td colspan="11" class="muted">This file has no notes.</td></tr>'; return; }
+  for (const t of S.tracks) {
+    const tr = document.createElement('tr');
+    const td = (el) => { const c = document.createElement('td'); if (typeof el === 'string') c.textContent = el; else if (el) c.appendChild(el); tr.appendChild(c); return c; };
+    const cb = (val, fn) => { const i = document.createElement('input'); i.type = 'checkbox'; i.checked = val; i.addEventListener('change', () => fn(i.checked)); return i; };
+    td(cb(t.ui.include, v => { t.ui.include = v; tr.classList.toggle('off', !v); scheduleConvert(); }));
+    const nm = document.createElement('input'); nm.type = 'text'; nm.value = t.ui.name; nm.title = t.name;
+    nm.addEventListener('input', () => { t.ui.name = nm.value; scheduleConvert(); }); td(nm);
+    td(t.isDrum ? 'Drum kit (ch 10)' : (t.prog + 1) + ' ' + GM[t.prog]);
+    td(String(t.notes.length)).className = 'num';
+    td(t.isDrum ? '—' : noteName(t.lo) + '–' + noteName(t.hi)).className = 'num';
+    const sel = document.createElement('select');
+    fillInstSelect(sel, true);
+    sel.value = t.ui.inst; sel.dataset.track = S.tracks.indexOf(t);
+    const trn = document.createElement('input'); trn.type = 'number'; trn.value = t.ui.tr; trn.min = -48; trn.max = 48; trn.disabled = isDrumInst(t.ui.inst);
+    sel.addEventListener('change', () => {
+      // One-instrument mode plays every melodic track on one sound, so a melodic pick here sets that sound.
+      if (curMode() === 'one' && !isDrumInst(sel.value)) { $('mergedInst').value = sel.value; if (isDrumInst(t.ui.inst)) t.ui.inst = sel.value; }
+      else t.ui.inst = sel.value;
+      trn.disabled = isDrumInst(sel.value); syncInstSelects(); scheduleConvert();
+    });
+    td(sel);
+    trn.addEventListener('input', () => { t.ui.tr = parseInt(trn.value, 10) || 0; scheduleConvert(); }); td(trn);
+    const vw = document.createElement('span'); vw.className = 'tvol';
+    const vr = document.createElement('input'); vr.type = 'range'; vr.min = 0; vr.max = 150; vr.step = 5; vr.value = t.ui.vol ?? 100;
+    vr.title = 'Track loudness, written into the score as note velocity (60% = 60% as loud in-game)';
+    const vl = document.createElement('span'); vl.textContent = vr.value + '%';
+    vr.addEventListener('input', () => { t.ui.vol = +vr.value; vl.textContent = vr.value + '%'; scheduleConvert(); });
+    vw.append(vr, vl); td(vw);
+    const pw = document.createElement('span'); pw.className = 'tvol';
+    const pr = document.createElement('input'); pr.type = 'range'; pr.min = -100; pr.max = 100; pr.step = 5;
+    const pl = document.createElement('span');
+    const panLabel = v => v === 0 ? 'C' : (v < 0 ? 'L' : 'R') + Math.abs(v);
+    const showPan = () => { const v = trackPan(t, readOpts()); pr.value = v; pl.textContent = panLabel(v); };
+    pr.title = 'Left / right position (radio-mode jukeboxes). Double-click to go back to the file\'s pan.';
+    pr.addEventListener('input', () => { t.ui.pan = +pr.value; pl.textContent = panLabel(+pr.value); scheduleConvert(); });
+    pr.addEventListener('dblclick', () => { t.ui.pan = null; showPan(); scheduleConvert(); });
+    t.showPan = showPan; showPan();
+    pw.append(pr, pl); td(pw);
+    td(cb(t.ui.solo, v => { t.ui.solo = v; }));
+    td(cb(t.ui.mute, v => { t.ui.mute = v; }));
+    t.row = tr;
+    tb.appendChild(tr);
+  }
+}
+function loadBuffer(buf, fileName) {
+  let M;
+  try { M = parseMidi(buf); }
+  catch (e) { $('fileinfo').textContent = 'Could not read ' + fileName + ': ' + e.message; return; }
+  previewStop(); P.pos = 0;
+  S.midi = M; S.fileName = fileName;
+  S.tracks = buildLogical(M); S.tracks.forEach(t => { t.ui = defaultUi(t); const fp = filePan(M, t); t.filePan = fp.pan; t.panMoves = fp.moves; });
+  autoPickInstruments(S.tracks); S.tracks.forEach(t => t.autoInst = t.ui.inst);
+  const base = fileName.replace(/\.(mid|midi|rmi)$/i, '');
+  const t0 = M.tracks[0];
+  const tname = (M.format === 1 && t0 && !t0.notes.length && t0.name) ? t0.name : '';
+  $('title').value = ''; $('title').placeholder = tname || base;
+  const notes = S.tracks.reduce((a, t) => a + t.notes.length, 0);
+  $('fileinfo').textContent = fileName + ' — format ' + M.format + ', ' + M.tracks.length + ' MIDI track(s), ' + M.ppq + ' ticks/quarter, ' +
+    S.tracks.length + ' part(s) with notes, ' + notes + ' notes' + (M.tempos.length > 1 ? ', ' + M.tempos.length + ' tempo events' : '') + '.';
+  renderTracks();
+  runConvert();
+}
+function loadFile(f) { if (!f) return; const r = new FileReader(); r.onload = () => loadBuffer(r.result, f.name); r.readAsArrayBuffer(f); }
+
+const drop = $('drop');
+drop.addEventListener('click', () => $('file').click());
+drop.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('file').click(); } });
+$('file').addEventListener('change', e => loadFile(e.target.files[0]));
+['dragenter', 'dragover'].forEach(ev => document.addEventListener(ev, e => { e.preventDefault(); drop.classList.add('over'); }));
+['dragleave', 'drop'].forEach(ev => document.addEventListener(ev, e => { e.preventDefault(); if (ev === 'drop' || e.target === drop) drop.classList.remove('over'); }));
+document.addEventListener('drop', e => { const f = e.dataTransfer && e.dataTransfer.files[0]; if (f) loadFile(f); });
+
+document.querySelectorAll('input[name=mode]').forEach(r => r.addEventListener('change', () => { syncInstSelects(); scheduleConvert(); }));
+$('preferCustom').addEventListener('change', () => {
+  const on = $('preferCustom').checked;
+  // re-pick (custom and vanilla judge range differently); tracks the user set by hand keep their sound
+  const manual = new Map(S.tracks.filter(t => t.autoInst && t.ui.inst !== t.autoInst).map(t => [t, t.ui.inst]));
+  autoPickInstruments(S.tracks);
+  for (const t of S.tracks) { t.autoInst = t.ui.inst; if (manual.has(t)) t.ui.inst = toCustom(manual.get(t), on); }
+  $('mergedInst').value = toCustom($('mergedInst').value, on);
+  syncInstSelects(); scheduleConvert();
+});
+['keepDrums', 'mergedInst', 'grid', 'vel', 'ccMix', 'ccPan', 'normalize', 'quietFloor', 'maxChord', 'policy', 'compress', 'splitBars'].forEach(id => $(id).addEventListener('change', scheduleConvert));
+$('ccPan').addEventListener('change', () => S.tracks.forEach(t => t.showPan && t.showPan()));
+$('title').addEventListener('input', scheduleConvert);
+$('play').addEventListener('click', () => previewPlay(P.playing ? 0 : undefined));
+$('seek').addEventListener('input', () => { P.dragging = true; $('pos').textContent = fmtTime($('seek').value * 1000) + ' / ' + fmtTime(P.end * 1000); });
+$('seek').addEventListener('change', () => { P.dragging = false; previewSeek(+$('seek').value); });
+sndInit();
+try { const v = localStorage.getItem('minstrel.previewVolume'); if (v !== null) $('vol').value = v; } catch (e) {}
+function showVol() { $('volVal').textContent = $('vol').value + '%'; }
+showVol();
+$('vol').addEventListener('input', () => {
+  showVol();
+  if (P.ctx && P.master) P.master.gain.setTargetAtTime(previewVolume(), P.ctx.currentTime, 0.02);
+  try { localStorage.setItem('minstrel.previewVolume', $('vol').value); } catch (e) {}
+});
+$('stop').addEventListener('click', previewStop);
+
+function flash(msg) { $('status').textContent = msg; clearTimeout(flash.t); flash.t = setTimeout(() => $('status').textContent = '', 3500); }
+async function copyText(s) {
+  try { await navigator.clipboard.writeText(s); return true; }
+  catch (e) { const ta = document.createElement('textarea'); ta.value = s; document.body.appendChild(ta); ta.select(); let ok = false; try { ok = document.execCommand('copy'); } catch (_) {} ta.remove(); return ok; }
+}
+$('copy').addEventListener('click', async () => { if (S.result) flash(await copyText(S.result.text) ? 'Copied ' + S.result.text.length + ' characters.' : 'Copy failed; select the text and copy it by hand.'); });
+$('dl').addEventListener('click', () => {
+  if (!S.result) return;
+  const name = (sanitizeName(readOpts().title) || 'score') + '.mns';
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([S.result.text], { type: 'text/plain;charset=utf-8' })); a.download = name;
+  document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+});
+$('share').addEventListener('click', async () => {
+  if (!S.result) return;
+  if (typeof CompressionStream === 'undefined') { flash('This browser has no CompressionStream; share codes need a current browser.'); return; }
+  const code = await shareCode(S.result.text);
+  flash(await copyText(code) ? 'Share code copied (' + code.length + ' characters, text is ' + S.result.text.length + ').' : 'Copy failed.');
+});
+$('runTest').addEventListener('click', async () => { $('dbg').textContent = 'Running...'; const r = await selfTest(); $('dbg').textContent = r.summary + '\n(details in the browser console)'; });
+</script>
+</body>
+</html>
