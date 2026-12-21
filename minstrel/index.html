@@ -128,7 +128,8 @@ details summary { cursor: pointer; font-weight: 600; }
         <label title="Arrangers set each part's level with channel volume (CC7) and expression (CC11), including fades. With this on, those levels are folded into the notes' velocity, so the score keeps the file's own mix; the track Volume sliders apply on top."><input type="checkbox" id="ccMix" checked> use the file's channel volume &amp; expression (CC7/CC11)</label>
         <label title="Arrangers place parts left and right with pan (CC10). With this on, each track starts at the file's pan; the Pan sliders in the track table override it. Players hear panning from jukeboxes in radio mode."><input type="checkbox" id="ccPan" checked> use the file's panning (CC10)</label>
         <label title="Raises every note by the same amount so the song's loudest note reaches velocity 127. The balance between parts stays as the file has it."><input type="checkbox" id="normalize" checked> normalize the song (loudest note → 127)</label>
-        <label title="Finds stretches (judged over 4 seconds) that are more than 3 dB quieter than the song's typical level and raises their velocities smoothly, by up to 9 dB, so quiet intros and breakdowns stay audible at low game volume. Loud parts are not touched. The Report lists every lift."><input type="checkbox" id="quietFloor" checked> lift quiet stretches (quiet floor)</label></div>
+        <label title="Finds stretches (judged over 4 seconds) that are more than 3 dB quieter than the song's typical level and raises their velocities smoothly, by up to 9 dB, so quiet intros and breakdowns stay audible at low game volume. Loud parts are not touched. The Report lists every lift."><input type="checkbox" id="quietFloor" checked> lift quiet stretches (quiet floor)</label>
+        <label title="Arrangers set the balance for the instruments they wrote with; in game the quiet parts often get buried. This moves every quieter note part of the way toward the song's loudest note (in loudness, not velocity), so backing tracks come up against the melody. It also softens accents and ghost notes inside a track.">narrow the gaps between parts <select id="squeeze"><option value="0">off</option><option value="1">gentle</option><option value="2" selected>medium</option><option value="3">strong</option></select></label></div>
       <div class="opt"><label class="h" for="maxChord">Max chord size per track</label>
         <select id="maxChord"><option value="0">Unlimited</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>8</option></select></div>
       <div class="opt"><label class="h" for="policy">Range policy</label>
@@ -916,6 +917,7 @@ function noteEnergyDb(sp, n) {
   const k = Math.max(0, Math.min(tab.length - 1, Math.round((n.p - 24) / 6))), root = 24 + 6 * k;
   return tab[k] - 10 * Math.log10(Math.pow(2, (n.p - root) / 12));
 }
+const SQUEEZE = { 0: null, 1: { label: 'gentle', amount: 0.25 }, 2: { label: 'medium', amount: 0.4 }, 3: { label: 'strong', amount: 0.55 } };
 const QUIET_FLOOR_DB = 3;   // stretches more than this below the song's typical level get lifted
 const QUIET_MAX_LIFT = 9;   // never lift a stretch by more than this
 const QUIET_WINDOW_S = 4;   // loudness is judged over this window
@@ -929,6 +931,18 @@ function loudnessPass(specs, M, o) {
   for (const te of tl) { if (te.tick <= 0) bpm0 = te.bpm; else marks.push({ u: te.tick, bpm: te.bpm }); }
   const sec = makeTimeMap(bpm0, marks, M.ppq);
   let changed = false;
+  // narrow the gaps: every note's level below the song's loudest note shrinks by the chosen ratio
+  // (level in dB = 20 * VELOCITY_CURVE * log10(v / loudest)).
+  const sq = SQUEEZE[o.squeeze];
+  if (sq) {
+    const top = Math.max(...all.map(x => x.n.v)); let moved = 0;
+    for (const { n } of all) { const v = Math.max(1, Math.min(127, Math.round(top * Math.pow(n.v / top, 1 - sq.amount)))); if (v !== n.v) { n.v = v; moved++; } }
+    if (moved) {
+      const ex = [25, 50, 100].filter(v => v < top).map(v => v + ' → ' + Math.round(top * Math.pow(v / top, 1 - sq.amount)));
+      lines.push({ cls: 'ok', text: 'Narrowed the gaps (' + sq.label + '): quieter notes moved ' + Math.round(sq.amount * 100) + '% of the way toward the loudest (' + top + ')' + (ex.length ? ', e.g. ' + ex.join(', ') : '') + '.' });
+      changed = true;
+    }
+  }
   // song normalization: the loudest note reaches 127
   const maxV = Math.max(...all.map(x => x.n.v));
   if (o.normalize && maxV < 127) {
@@ -1044,7 +1058,7 @@ function convertCore(M, tracks, o, fileName) {
     }
     sp.notes = notes; sp.outBefore = before; sp.outAfter = after;
   }
-  const loud = o.vel && (o.normalize || o.quietFloor) ? loudnessPass(specs, M, o) : null;
+  const loud = o.vel && (o.normalize || o.quietFloor || +o.squeeze > 0) ? loudnessPass(specs, M, o) : null;
   if (loud) { if (loud.changed) C.velOn = true; warnings.push(...loud.lines); }
   for (const sp of specs) {
     const r = buildEvents(sp.notes, sp.drum, sp.drum ? 0 : (o.maxChord | 0));
@@ -1488,7 +1502,7 @@ async function selfTest(opt = {}) {
     let fFail = 0, barW = { on: 0, off: 0 }, phr = 0, rep = 0;
     for (const mode of ['one', 'split']) for (const compress of [true, false]) for (const vel of [true, false])
     for (const policy of ['fold', 'ext', 'keep']) for (const splitBars of [false, true]) for (const grid of ['auto', ['32t', '16t', '8'][cases % 3]]) {
-      const o = { mode, keepDrums: true, mergedInst: 'harp', grid, vel, ccMix: cases % 2 === 0, ccPan: cases % 2 === 0, normalize: cases % 4 < 2, quietFloor: cases % 3 !== 1, maxChord: (cases % 3 === 0) ? 3 : 0, policy, compress, splitBars, title: f.name };
+      const o = { mode, keepDrums: true, mergedInst: 'harp', grid, vel, ccMix: cases % 2 === 0, ccPan: cases % 2 === 0, normalize: cases % 4 < 2, quietFloor: cases % 3 !== 1, squeeze: String(cases % 4), maxChord: (cases % 3 === 0) ? 3 : 0, policy, compress, splitBars, title: f.name };
       cases++;
       let R, v;
       try { R = convertCore(f.M, f.tracks, o, f.name); v = verifyResult(R); }
@@ -1927,7 +1941,7 @@ function readOpts() {
   return {
     mode: document.querySelector('input[name=mode]:checked').value,
     keepDrums: $('keepDrums').checked, mergedInst: $('mergedInst').value, grid: $('grid').value,
-    vel: $('vel').checked, ccMix: $('ccMix').checked, ccPan: $('ccPan').checked, normalize: $('normalize').checked, quietFloor: $('quietFloor').checked, maxChord: +$('maxChord').value, policy: $('policy').value,
+    vel: $('vel').checked, ccMix: $('ccMix').checked, ccPan: $('ccPan').checked, normalize: $('normalize').checked, quietFloor: $('quietFloor').checked, squeeze: $('squeeze').value, maxChord: +$('maxChord').value, policy: $('policy').value,
     compress: $('compress').checked, splitBars: $('splitBars').checked,
     title: $('title').value.trim() || $('title').placeholder,
   };
@@ -2079,7 +2093,7 @@ $('preferCustom').addEventListener('change', () => {
   $('mergedInst').value = toCustom($('mergedInst').value, on);
   syncInstSelects(); scheduleConvert();
 });
-['keepDrums', 'mergedInst', 'grid', 'vel', 'ccMix', 'ccPan', 'normalize', 'quietFloor', 'maxChord', 'policy', 'compress', 'splitBars'].forEach(id => $(id).addEventListener('change', scheduleConvert));
+['keepDrums', 'mergedInst', 'grid', 'vel', 'ccMix', 'ccPan', 'normalize', 'quietFloor', 'squeeze', 'maxChord', 'policy', 'compress', 'splitBars'].forEach(id => $(id).addEventListener('change', scheduleConvert));
 $('ccPan').addEventListener('change', () => S.tracks.forEach(t => t.showPan && t.showPan()));
 $('title').addEventListener('input', scheduleConvert);
 $('play').addEventListener('click', () => previewPlay(P.playing ? 0 : undefined));
