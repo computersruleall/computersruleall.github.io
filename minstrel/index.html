@@ -267,22 +267,28 @@ function programToInst(p) {
   if (p <= 23) return 'pling';              // organs
   if (p <= 31) return 'guitar';
   if (p <= 39) return 'bass';
-  if (p <= 46) return 'harp';               // strings
+  if (p <= 41) return 'flute';              // violin, viola: bowed, singing lines
+  if (p <= 43) return 'bass';               // cello, contrabass
+  if (p <= 46) return 'harp';               // tremolo, pizzicato, harp
   if (p === 47) return 'bass';              // timpani
-  if (p <= 55) return 'harp';               // ensemble
+  if (p <= 51) return 'harp';               // string ensembles (held ones become pads, see autoPickInstruments)
+  if (p <= 54) return 'flute';              // choir, voice
+  if (p === 55) return 'harp';              // orchestra hit
   if (p === 58) return 'didgeridoo';        // tuba
+  if (p === 71) return 'bit';               // clarinet: a square wave is the closest reedy tone
   if (p <= 79) return 'flute';              // brass, reed, pipe
   if (p <= 87) return 'bit';                // synth lead
   if (p <= 103) return 'pling';             // pads, synth fx
   if (p <= 107) return 'banjo';             // sitar, banjo, shamisen, koto
   if (p === 108) return 'iron_xylophone';   // kalimba
-  if (p === 109 || p === 111) return 'flute';
-  if (p === 110) return 'harp';             // fiddle
+  if (p >= 109 && p <= 111) return 'flute'; // bagpipe, fiddle, shanai
   if (p === 112) return 'bell';
   if (p === 113) return 'cow_bell';
   if (p === 114) return 'iron_xylophone';
-  if (p === 115) return 'xylophone';
-  if (p <= 118) return 'bass';
+  if (p === 115) return 'xylophone';        // woodblock
+  if (p === 116) return 'bass';             // taiko: a short low thump
+  if (p === 117) return 'xylophone';        // melodic tom: a woody hit
+  if (p === 118) return 'bass';             // synth drum
   if (p === 119) return 'pling';
   return 'harp';
 }
@@ -472,7 +478,7 @@ const RANGE_ALTS = { harp: ['guitar', 'bass', 'bell'], pling: ['bass', 'bell', '
   didgeridoo: ['bass'], bell: ['iron_xylophone', 'harp'], chime: ['iron_xylophone', 'harp'],
   xylophone: ['iron_xylophone'], iron_xylophone: ['xylophone', 'bass'], cow_bell: ['harp'] };
 // Similar sounds for telling apart two parts that would share one sound in the same register.
-const SIBLINGS = { harp: ['pling', 'banjo'], pling: ['harp', 'bit'], banjo: ['harp', 'guitar'], guitar: ['banjo', 'harp'],
+const SIBLINGS = { harp: ['pling', 'banjo', 'iron_xylophone'], pling: ['harp', 'bit', 'iron_xylophone'], banjo: ['harp', 'guitar', 'pling'], guitar: ['banjo', 'harp', 'pling', 'bit'],
   flute: ['bit', 'pling'], bit: ['flute', 'pling'], bell: ['chime', 'xylophone'], chime: ['bell', 'xylophone'],
   xylophone: ['bell', 'iron_xylophone'], iron_xylophone: ['harp', 'pling'], bass: ['didgeridoo'], didgeridoo: ['bass'], cow_bell: ['bell'] };
 function coverage(t, inst) {
@@ -487,6 +493,18 @@ function playTogether(a, b) {
   if (!sm.size) return 0; let k = 0; for (const x of sm) if (lg.has(x)) k++; return k / sm.size;
 }
 function medianPitch(t) { const ps = t.notes.map(n => n.p).sort((a, b) => a - b); return ps[ps.length >> 1]; }
+/** Median note length in seconds, at the file's first tempo (good enough to tell held notes from short ones). */
+function medianSeconds(t) {
+  const M = S.midi, ppq = M ? M.ppq : 480;
+  const t0 = M && M.tempos.length ? M.tempos.slice().sort((a, b) => a.tick - b.tick)[0] : null;
+  const bpm = t0 && t0.tick <= 0 ? t0.bpm : 120;
+  const d = t.notes.map(n => (n.end - n.tick) / ppq * 60 / bpm).sort((a, b) => a - b);
+  return d.length ? d[d.length >> 1] : 0;
+}
+// Parts that are usually held chords: organs, string ensembles, synth strings, pads.
+const isPadFamily = t => (t.prog >= 16 && t.prog <= 23) || (t.prog >= 48 && t.prog <= 51) || (t.prog >= 88 && t.prog <= 95) ||
+  /pad|organ|オルガン|strings|ストリングス|ensemble/.test(String(t.name || '').toLowerCase());
+const PAD_HELD_S = 1.0;   // median note this long or longer = held
 /** Sets t.ui.inst and t.autoWhy for every track. Called once when a file loads. */
 function autoPickInstruments(tracks) {
   // Range is judged on the sound the track will really get: custom instruments play MIDI 21-111 unfolded, so they
@@ -498,6 +516,11 @@ function autoPickInstruments(tracks) {
     if (t.isDrum) { t.ui.inst = 'drums'; t.autoWhy = 'drum channel'; continue; }
     const byName = nameToInst(t.name);
     let inst = byName || programToInst(t.prog), why = byName ? 'from the track name' : 'from the GM program';
+    // Held chords: game sounds do not sustain, so give them the sounds that ring longest.
+    if (isPadFamily(t) && medianSeconds(t) >= PAD_HELD_S) {
+      inst = medianPitch(t) >= 72 ? 'bell' : 'iron_xylophone';
+      why = 'held notes (' + medianSeconds(t).toFixed(1) + ' s) of a pad, organ or strings part: ' + inst + ' rings longest';
+    }
     // Range: a name is a strong hint, so only move it when almost nothing fits.
     const cov = cover(t, inst), limit = byName ? 0.2 : 0.5;
     if (cov < limit) {
@@ -507,21 +530,26 @@ function autoPickInstruments(tracks) {
     }
     t.ui.inst = inst; t.autoWhy = why; mel.push(t);
   }
-  // picked in vanilla terms (so players without the pack still get a sensible sound), then the custom twin
+  // Picked in vanilla terms (so players without the pack still get a sensible sound), then the custom twin.
+  for (const t of tracks) t.ui.inst = toCustom(t.ui.inst, custom);
   // Variety: bigger parts keep their sound; a smaller part in the same register as one already using it switches.
+  // With the pack on, the vanilla twin is tried first (a different recording of the same instrument, equally loud),
+  // when the track fits its window; then a similar sound.
   mel.sort((a, b) => b.notes.length - a.notes.length);
   const placed = [];
   for (const t of mel) {
-    const med = medianPitch(t);
+    const med = medianPitch(t), cur = t.ui.inst, b = baseInst(cur);
     const clash = i => placed.some(o => o.ui.inst === i && Math.abs(medianPitch(o) - med) <= 12 && playTogether(o, t) >= 0.3);
-    if (clash(t.ui.inst)) {
-      const base = cover(t, t.ui.inst);
-      const alt = (SIBLINGS[t.ui.inst] || []).find(a => !clash(a) && cover(t, a) >= Math.min(0.5, base * 0.7));
-      if (alt) { t.autoWhy += ', then ' + alt + ' instead of ' + t.ui.inst + ' to stand apart from a similar part'; t.ui.inst = alt; }
+    if (clash(cur)) {
+      const base = coverage(t, cur);
+      const cands = [];
+      if (custom && coverage(t, b) >= 0.85) cands.push(b);
+      for (const a of SIBLINGS[b] || []) cands.push(toCustom(a, custom));
+      const alt = cands.find(a => !clash(a) && coverage(t, a) >= Math.min(0.5, base * 0.7));
+      if (alt) { t.autoWhy += ', then ' + instLabel(alt) + ' instead of ' + instLabel(cur) + ' to stand apart from a similar part'; t.ui.inst = alt; }
     }
     placed.push(t);
   }
-  for (const t of tracks) t.ui.inst = toCustom(t.ui.inst, custom);
 }
 /** Score-safe name: letters (any script, accents dropped) and digits, everything else becomes _. */
 /**
