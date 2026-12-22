@@ -1885,6 +1885,8 @@ const GAME_LOW = { harp: 54, bass: 30, guitar: 42, flute: 66, bell: 78, chime: 7
 const VANILLA_FILE = { harp: 'harp2', bass: 'bassattack', basedrum: 'bd', snare: 'snare', hat: 'hat', pling: 'pling',
   banjo: 'banjo', bell: 'bell', bit: 'bit', chime: 'icechime', cow_bell: 'cow_bell', didgeridoo: 'didgeridoo',
   flute: 'flute', guitar: 'guitar', iron_xylophone: 'iron_xylophone', xylophone: 'xylobone' };
+// the note-block pack names the hi-hat 'click'
+const PACK_NAME = { hat: 'click' };
 const DRUM_SOUND = { kick: ['basedrum', 0.75], snare: ['snare', 1.0], rim: ['snare', 1.6], clap: ['snare', 1.35],
   hat: ['hat', 1.0], phat: ['hat', 0.8], ohat: ['hat', 0.65], tom1: ['basedrum', 1.1], tom2: ['basedrum', 1.35],
   tom3: ['basedrum', 1.6], crash: ['snare', 0.55], ride: ['hat', 1.4], cowbell: ['cow_bell', 1.0], tamb: ['hat', 1.8],
@@ -2004,11 +2006,13 @@ function sndRefresh() {
     // Vanilla note-block sounds only come from the user's own game install: ask for them only when a track uses one.
     const used = S.tracks ? (curMode() === 'one' ? [$('mergedInst').value].concat(S.tracks.filter(t => t.ui.include && isDrumInst(t.ui.inst) && $('keepDrums').checked).map(t => t.ui.inst))
       : S.tracks.filter(t => t.ui && t.ui.include && t.notes.length).map(t => t.ui.inst)) : [];
-    const needVanilla = !GS.vanilla && S.result && used.some(i => !isCustom(i));
-    $('sndHelp').hidden = !needVanilla; $('sndPick').hidden = !needVanilla;
-    $('sndPick').textContent = 'Load game sounds...';
+    const usesVanilla = !GS.vanilla && S.result && used.some(i => !isCustom(i));
+    const needVanilla = usesVanilla && !GS.pack; // with the note-block pack, vanilla tracks play its copy
+    $('sndHelp').hidden = !needVanilla; $('sndPick').hidden = !usesVanilla;
+    $('sndPick').textContent = needVanilla ? 'Load game sounds...' : 'Use my game sounds...';
     sndStatus(!GS.ready ? 'Loading the Minstrel instruments...' : needVanilla
-      ? 'Some tracks use vanilla note blocks and stay silent here until you load the game sounds.' : 'Ready.', GS.ready && !needVanilla);
+      ? (GS.packErr ? 'Some tracks use vanilla note blocks and stay silent here until you load the game sounds.' : 'Downloading the note-block sounds...')
+      : usesVanilla ? 'Ready. Vanilla tracks play a copy of the note-block sounds; "Use my game sounds" plays your own game files instead.' : 'Ready.', GS.ready && !needVanilla);
   } else {
     GS.ready = !!(GS.vanilla && (mode === 'vanilla' || GS.pack));
     $('sndHelp').hidden = !!GS.vanilla; $('sndPick').hidden = false;
@@ -2094,7 +2098,14 @@ function playGame(e, when) {
     else g.connect(P.master);
     src.start(Math.max(P.ctx.currentTime, when));
   };
-  if (bufMode !== 'synth' && !GS.vanilla) return; // vanilla sounds not loaded yet
+  if (bufMode !== 'synth' && !GS.vanilla) {
+    // No game sounds loaded: borrow the note-block pack's copy. Its _-1 files are the same recordings 24 semitones
+    // down (4x as long), so playing one 4x faster gives the original back.
+    const pe = PACK_NAME[ev] || ev;
+    if (GS.pack && GS.pack[pe]) { ev = pe; bufMode = 'pack'; }
+    else if (GS.pack && GS.pack[pe + '_-1']) { ev = pe + '_-1'; pitch *= 4; bufMode = 'pack'; }
+    else return; // pack not downloaded (yet): nothing to play
+  }
   const b = gameBuffer(ev, bufMode);
   if (b && typeof b.then === 'function') b.then(start); else start(b);
 }
