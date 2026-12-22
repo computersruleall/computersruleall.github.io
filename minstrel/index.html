@@ -111,11 +111,16 @@ details summary { cursor: pointer; font-weight: 600; }
         </div>
         <div class="row" id="oneOpts">
           <label><input type="checkbox" id="keepDrums" checked> keep drums</label>
-          <label>fold/preview as <select id="mergedInst"></select></label>
         </div>
       </div>
-      <div class="opt"><label class="h">Sounds</label>
-        <div class="row"><label title="Each track can still be set to either in the Tracks table. Players who decline the Minstrel pack hear the vanilla twin."><input type="checkbox" id="preferCustom" checked> Minstrel custom instruments (switches every track)</label></div>
+    </div>
+    <details id="advanced"><summary>Advanced settings</summary>
+    <div class="opts">
+      <div class="opt" id="mergedOpt"><label class="h" for="mergedInst">One instrument: fold/preview as</label>
+        <div class="row"><select id="mergedInst"></select></div>
+      </div>
+      <div class="opt"><label class="h">Instruments for automatic picks</label>
+        <div class="row"><label title="On: every instrument can be picked, Minstrel custom sounds and the vanilla note blocks (used to tell similar parts apart). Off: vanilla note blocks only. Any track can still be set by hand in the Tracks table."><input type="checkbox" id="preferCustom" checked> all instruments (custom and vanilla)</label></div>
       </div>
       <div class="opt"><label class="h" for="grid">Quantize grid</label>
         <div class="row"><select id="grid">
@@ -142,6 +147,7 @@ details summary { cursor: pointer; font-weight: 600; }
         <label><input type="checkbox" id="compress" checked> Compress repeats (<code>|: :|xN</code> and phrases)</label>
         <label><input type="checkbox" id="splitBars"> Split notes at bar lines (note + rest, inaudible)</label></div>
     </div>
+    </details>
   </section>
 
   <section class="card">
@@ -156,15 +162,11 @@ details summary { cursor: pointer; font-weight: 600; }
   <div class="cols">
     <section class="card" id="warn"><h2>Report</h2><div id="stats" class="stats"></div><ul id="warnList"><li class="muted">Nothing converted yet.</li></ul></section>
     <section class="card"><h2>Preview</h2>
-      <p class="muted" style="margin-top:0">Plays the converted result with the sounds players hear in-game, picked, pitched and balanced the way the plugin does it: the Minstrel instruments by default, or the vanilla note blocks. Solo/Mute in the track table apply. Drag the bar to jump; changes apply while it plays.</p>
+      <p class="muted" style="margin-top:0">Plays the converted result the way players with the Minstrel pack hear it in-game. Solo/Mute in the track table apply. Drag the bar to jump; changes apply while it plays.</p>
       <div class="sounds"><span id="sndStatus" class="muted">Loading sounds...</span>
-        <button id="sndPick" type="button">Load game sounds...</button>
-        <input type="file" id="sndDir" webkitdirectory multiple hidden>
-        <label>hear it as <select id="sndMode">
-          <option value="synth" selected>a player with the Minstrel pack</option>
-          <option value="pack">a player with only the octave pack (custom tracks play vanilla)</option>
-          <option value="vanilla">a player with no packs</option></select></label></div>
-      <p class="muted small" id="sndHelp" hidden>The vanilla sounds come from your own Minecraft install (they can't be downloaded here). Click <b>Load game sounds</b> and pick the game's <code>assets</code> folder: <code>%APPDATA%\.minecraft\assets</code> for the official launcher, <code>%USERPROFILE%\.lunarclient\shared\assets</code> for Lunar. Only the 16 note-block sounds are read, and they stay in this browser.</p>
+        <button id="sndPick" type="button" hidden>Load game sounds...</button>
+        <input type="file" id="sndDir" webkitdirectory multiple hidden></div>
+      <p class="muted small" id="sndHelp" hidden>Tracks on vanilla note blocks need the game's own sounds, which can't be downloaded here. Click <b>Load game sounds</b> and pick the game's <code>assets</code> folder: <code>%APPDATA%\.minecraft\assets</code> for the official launcher, <code>%USERPROFILE%\.lunarclient\shared\assets</code> for Lunar. Only the 16 note-block sounds are read, and they stay in this browser.</p>
       <div class="btns"><button id="play" class="primary" disabled>Play</button><button id="stop" disabled>Stop</button><span id="pos"></span>
         <label class="vol">Volume <input type="range" id="vol" min="0" max="100" step="1" value="70" aria-label="Preview volume"><span id="volVal">70%</span></label></div>
       <input type="range" id="seek" min="0" max="0" step="0.1" value="0" disabled aria-label="Song position">
@@ -1606,7 +1608,7 @@ const GS = { synth: null, pack: null, vanilla: null, buf: new Map(), ready: fals
 // Minstrel's synth pack (tools/render-synth.py), the same zip the plugin sends players; served next to this page.
 const SYNTH_URL = 'minstrel-synth.zip';
 const SYNTH_DRUMS = new Set(['kick', 'snare', 'rim', 'clap', 'hat', 'phat', 'ohat', 'tom1', 'tom2', 'tom3', 'crash', 'ride', 'cowbell', 'tamb', 'click']);
-const sndMode = () => $('sndMode').value;
+const sndMode = () => 'synth'; // the preview plays what players with the Minstrel pack hear
 
 // --- tiny IndexedDB cache, so the sounds are picked/downloaded only once ---
 function idb() { return new Promise((ok, no) => { const r = indexedDB.open('minstrel-sounds', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); }); }
@@ -1700,10 +1702,14 @@ function sndRefresh() {
   const mode = sndMode();
   if (mode === 'synth') {
     GS.ready = !!GS.synth;
-    $('sndHelp').hidden = true; $('sndPick').hidden = !!GS.vanilla;
+    // Vanilla note-block sounds only come from the user's own game install: ask for them only when a track uses one.
+    const used = S.tracks ? (curMode() === 'one' ? [$('mergedInst').value].concat(S.tracks.filter(t => t.ui.include && isDrumInst(t.ui.inst) && $('keepDrums').checked).map(t => t.ui.inst))
+      : S.tracks.filter(t => t.ui && t.ui.include && t.notes.length).map(t => t.ui.inst)) : [];
+    const needVanilla = !GS.vanilla && S.result && used.some(i => !isCustom(i));
+    $('sndHelp').hidden = !needVanilla; $('sndPick').hidden = !needVanilla;
     $('sndPick').textContent = 'Load game sounds...';
-    sndStatus(!GS.ready ? 'Loading the Minstrel instruments...' : 'Minstrel instruments ready (' + Object.keys(GS.synth).length
-      + ' sounds).' + (GS.vanilla ? ' Vanilla sounds ready too.' : ' Tracks set to vanilla instruments stay silent until you load the game sounds.'), GS.ready);
+    sndStatus(!GS.ready ? 'Loading the Minstrel instruments...' : needVanilla
+      ? 'Some tracks use vanilla note blocks and stay silent here until you load the game sounds.' : 'Ready.', GS.ready && !needVanilla);
   } else {
     GS.ready = !!(GS.vanilla && (mode === 'vanilla' || GS.pack));
     $('sndHelp').hidden = !!GS.vanilla; $('sndPick').hidden = false;
@@ -1735,7 +1741,6 @@ $('sndPick').addEventListener('click', async () => {
 $('sndDir').addEventListener('change', async e => {
   try { sndStatus('Reading...', false); await sndUse(await vanillaFromFiles(e.target.files)); } catch (err) { sndStatus(err.message, false); }
 });
-$('sndMode').addEventListener('change', () => { sndRefresh(); if (P.playing) { if (GS.ready) previewPlay(previewPos()); else previewStop(); } });
 }
 
 /** Same choice as the plugin's SoundMapper (fold policy): event name + index in its 25-semitone window. */
@@ -1985,6 +1990,7 @@ function runConvert() {
   P.timer = null; P.playing = false;
   const o = readOpts();
   $('oneOpts').style.display = o.mode === 'one' ? '' : 'none';
+  $('mergedOpt').style.display = o.mode === 'one' ? '' : 'none';
   let R;
   try { R = convertCore(S.midi, S.tracks, o, S.fileName); }
   catch (e) { console.error(e); $('status').textContent = 'Conversion failed: ' + e.message; return; }
@@ -2008,7 +2014,8 @@ function renderReport(R, o) {
   stat(R.specs.length, 'tracks');
   stat(R.repeats + ' / ' + R.phrases.length, 'repeats / phrases');
   const ul = $('warnList'); ul.innerHTML = '';
-  const li = (text, cls) => { const e = document.createElement('li'); e.textContent = text; if (cls) e.className = cls; ul.appendChild(e); };
+  // Only flags: yellow (warnings) and red (errors). Everything else stays out of the way.
+  const li = (text, cls) => { if (cls !== 'w' && cls !== 'bad') return; const e = document.createElement('li'); e.textContent = text; e.className = cls; ul.appendChild(e); };
   li('Grid ' + R.grid.label + ', tempo ' + fmtNum(R.bpm0) + ' BPM' + (R.marks.length ? ' with ' + R.marks.length + ' tempo change(s)' : '') + ', time ' + R.head.n + '/' + R.head.d + '.', 'muted');
   if (R.text.length > 15000) li('This text is ' + R.text.length.toLocaleString() + ' characters; the in-game score box holds 15,000. Use "Copy share code" and paste that instead.', 'w');
   for (const w of R.warnings) li(w.text, w.cls);
@@ -2024,6 +2031,8 @@ function renderReport(R, o) {
   R.specs.forEach(sp => { if (sp.dropped) li(sp.name + ': ' + sp.dropped + ' chord note(s) dropped by the max chord size.', 'w'); });
   const crossed = R.specs.reduce((a, s) => a + s.crossed, 0);
   if (crossed && !o.splitBars) li(crossed + ' bar line(s) fall inside a note and are left out; the in-game bar check will warn there. "Split notes at bar lines" avoids that without changing the sound.', 'muted');
+  if (!ul.children.length) { const e = document.createElement('li'); e.className = 'muted'; e.textContent = 'No problems found.'; ul.appendChild(e); }
+  sndRefresh();
 }
 const curMode = () => document.querySelector('input[name=mode]:checked').value;
 /** Instrument column: the track's own choice in split mode; the shared sound in one-instrument mode. */
