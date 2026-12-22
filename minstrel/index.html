@@ -31,6 +31,14 @@ main { max-width: 1280px; margin: 0 auto; padding: 8px 24px 40px; display: grid;
 #drop.over { border-color: var(--accent); background: var(--panel2); }
 #drop b { color: var(--text); }
 #scoreIn { margin-top: 10px; }
+.cardhead { flex-wrap: wrap; gap: 8px; }
+.vizctl { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+.seg { display: inline-flex; }
+.seg .toggle { border-radius: 0; }
+.seg .toggle:first-child { border-radius: 6px 0 0 6px; }
+.seg .toggle:last-child { border-radius: 0 6px 6px 0; margin-left: -1px; }
+#vizWrap { position: relative; width: 100%; max-height: 620px; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--panel2); }
+#viz { display: block; width: 100%; cursor: pointer; }
 #scoreIn summary { cursor: pointer; color: var(--muted); }
 #scoreText { width: 100%; box-sizing: border-box; margin: 8px 0; font: 12px/1.4 ui-monospace, Consolas, monospace;
   background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 8px; }
@@ -181,6 +189,18 @@ details summary { cursor: pointer; font-weight: 600; }
       <input type="range" id="seek" min="0" max="0" step="0.1" value="0" disabled aria-label="Song position">
     </section>
   </div>
+
+  <section class="card" id="vizCard" hidden>
+    <div class="cardhead"><h2>Notes</h2>
+      <div class="vizctl">
+        <div class="seg" role="group" aria-label="Note view">
+          <button type="button" id="vizLanes" class="toggle" aria-pressed="true" title="One lane per track, each fitted to that track's own range">Track lanes</button><button type="button" id="vizRoll" class="toggle" aria-pressed="false" title="Every track on one keyboard, coloured by track">Piano roll</button>
+        </div>
+        <label class="vol">Zoom <input type="range" id="vizZoom" min="3" max="40" step="1" value="12" aria-label="Seconds shown"><span id="vizZoomVal">12 s</span></label>
+      </div></div>
+    <div id="vizWrap"><canvas id="viz" aria-label="Notes of the converted score along a timeline; click to jump"></canvas></div>
+    <p class="muted small" style="margin:6px 0 0">Note blocks don't sustain in game, so notes are drawn as short blocks at the moment they sound. Click the timeline to jump; muted tracks are greyed out.</p>
+  </section>
 
   <section class="card">
     <h2>Score</h2>
@@ -1702,6 +1722,132 @@ async function selfTest(opt = {}) {
 window.selfTest = selfTest;
 
 // =====================================================================
+// Note view: a timeline under a fixed playhead. "Track lanes" gives every source track its own lane, drawn as a
+// small piano roll over that track's own range (drum tracks: one thin row per drum sound); "Piano roll" puts all
+// tracks on one keyboard. Notes are short blocks at their onset: note blocks don't sustain. Only the notes inside
+// the visible window are drawn each frame (binary search into the time-sorted preview list).
+// =====================================================================
+const VZ = { mode: localStorage.getItem('minstrel.vizMode') === 'roll' ? 'roll' : 'lanes', secs: +(localStorage.getItem('minstrel.vizZoom') || 12),
+  lanes: [], laneOf: new Map(), raf: 0, list: null, lo: 0, hi: 127, w: 0, h: 0, labelW: 132, rulerH: 18 };
+const VZ_HUES = [152, 205, 38, 280, 0, 95, 320, 180, 55, 245, 15, 125, 345, 225, 70, 300];
+function vizColor(i, light, a) { return 'hsla(' + VZ_HUES[i % VZ_HUES.length] + ',' + (light ? '62%,42%' : '68%,62%') + ',' + a + ')'; }
+function vizBuild() {
+  const R = S.result;
+  VZ.list = R ? R.preview : null; VZ.lanes = []; VZ.laneOf = new Map();
+  $('vizCard').hidden = !(R && R.preview.length);
+  if (!VZ.list || !VZ.list.length) return;
+  const by = new Map();
+  for (const e of VZ.list) for (const t of e.srcs) {
+    let L = by.get(t);
+    if (!L) { L = { t, lo: 127, hi: 0, drums: new Set(), n: 0 }; by.set(t, L); }
+    L.n++;
+    if (e.drum) L.drums.add(e.drum); else { if (e.p < L.lo) L.lo = e.p; if (e.p > L.hi) L.hi = e.p; }
+  }
+  let lo = 127, hi = 0;
+  for (const t of S.tracks) {
+    const L = by.get(t); if (!L) continue;
+    L.color = VZ.lanes.length; L.drumRows = DRUM_NAMES.filter(d => L.drums.has(d));
+    if (L.hi >= L.lo) { lo = Math.min(lo, L.lo); hi = Math.max(hi, L.hi); }
+    const rows = (L.hi >= L.lo ? L.hi - L.lo + 1 : 0) + L.drumRows.length;
+    L.h = Math.max(30, Math.min(66, rows * 2.5 + 16));
+    VZ.laneOf.set(t, L); VZ.lanes.push(L);
+  }
+  VZ.lo = hi >= lo ? lo - 1 : 48; VZ.hi = hi >= lo ? hi + 1 : 72;
+  vizResize();
+}
+function vizResize() {
+  const c = $('viz'); if (!VZ.list || !VZ.list.length) return;
+  const w = $('vizWrap').clientWidth;
+  let h;
+  if (VZ.mode === 'lanes') { h = VZ.rulerH; for (const L of VZ.lanes) { L.y = h; h += L.h; } }
+  else h = VZ.rulerH + Math.max(260, Math.min(560, (VZ.hi - VZ.lo + 1) * 6)) + (VZ.lanes.some(L => L.drumRows.length) ? 60 : 0);
+  const dpr = window.devicePixelRatio || 1;
+  c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); c.style.height = h + 'px';
+  VZ.w = w; VZ.h = h; VZ.dpr = dpr;
+  vizDraw();
+}
+function vizFirst(list, t) { let a = 0, b = list.length; while (a < b) { const m = (a + b) >> 1; if (list[m].t < t) a = m + 1; else b = m; } return a; }
+function vizDraw() {
+  const c = $('viz'), g = c.getContext('2d');
+  if (!VZ.list || !VZ.list.length || !VZ.w) return;
+  const cs = getComputedStyle(document.documentElement), col = k => cs.getPropertyValue(k).trim();
+  const light = matchMedia('(prefers-color-scheme: light)').matches;
+  g.setTransform(VZ.dpr, 0, 0, VZ.dpr, 0, 0);
+  g.fillStyle = col('--panel2'); g.fillRect(0, 0, VZ.w, VZ.h);
+  const x0 = VZ.labelW, plotW = VZ.w - x0, pps = plotW / VZ.secs;
+  const pos = previewPos(), start = pos - VZ.secs * 0.25, end = start + VZ.secs;
+  const X = t => x0 + (t - start) * pps;
+  const bw = Math.max(5, Math.min(18, 0.11 * pps));
+  // ruler and second lines
+  g.font = '11px ' + col('--mono'); g.textBaseline = 'middle';
+  const step = VZ.secs > 24 ? 5 : VZ.secs > 10 ? 2 : 1;
+  for (let s = Math.ceil(Math.max(0, start) / step) * step; s <= end; s += step) {
+    const x = X(s);
+    g.fillStyle = col('--line'); g.fillRect(x, VZ.rulerH, 1, VZ.h - VZ.rulerH);
+    g.fillStyle = col('--muted'); g.fillText(fmtTime(s * 1000), x + 3, VZ.rulerH / 2);
+  }
+  if (P.end) { const xe = X(P.end); if (xe < VZ.w) { g.fillStyle = 'rgba(0,0,0,0.18)'; g.fillRect(Math.max(x0, xe), VZ.rulerH, VZ.w - Math.max(x0, xe), VZ.h); } }
+  const i0 = vizFirst(VZ.list, start - 0.2), list = VZ.list;
+  const flash = 0.16;
+  if (VZ.mode === 'lanes') {
+    for (const L of VZ.lanes) {
+      g.fillStyle = col('--line'); g.fillRect(0, L.y + L.h - 1, VZ.w, 1);
+      const on = audible([L.t]);
+      g.fillStyle = on ? vizColor(L.color, light, 1) : col('--muted');
+      g.font = '12px system-ui, sans-serif';
+      g.save(); g.beginPath(); g.rect(0, L.y, x0 - 6, L.h); g.clip();
+      g.fillText(L.t.ui.name || L.t.name, 8, L.y + L.h / 2); g.restore();
+      g.fillStyle = vizColor(L.color, light, on ? 0.9 : 0.25); g.fillRect(0, L.y + 3, 3, L.h - 6);
+    }
+    for (let i = i0; i < list.length && list[i].t <= end; i++) {
+      const e = list[i], x = X(e.t);
+      for (const t of e.srcs) {
+        const L = VZ.laneOf.get(t); if (!L) continue;
+        const pad = 4, inner = L.h - pad * 2 - 1;
+        const rows = (L.hi >= L.lo ? L.hi - L.lo + 1 : 0) + L.drumRows.length;
+        const rh = Math.max(3, Math.min(7, inner / Math.max(1, rows) + 1));
+        const row = e.drum ? (L.hi >= L.lo ? L.hi - L.lo + 1 : 0) + L.drumRows.indexOf(e.drum) : L.hi - e.p;
+        const y = L.y + pad + (rows <= 1 ? inner / 2 - rh / 2 : row * (inner - rh) / Math.max(1, rows - 1));
+        vizNote(g, x, y, bw, rh, e, L, pos, flash, light);
+      }
+    }
+  } else {
+    const drumH = VZ.lanes.some(L => L.drumRows.length) ? 60 : 0, top = VZ.rulerH, keysH = VZ.h - top - drumH;
+    const rh = keysH / (VZ.hi - VZ.lo + 1);
+    for (let p = VZ.lo; p <= VZ.hi; p++) {
+      const y = top + (VZ.hi - p) * rh;
+      if ([1, 3, 6, 8, 10].includes(p % 12)) { g.fillStyle = light ? 'rgba(0,0,0,0.045)' : 'rgba(0,0,0,0.16)'; g.fillRect(x0, y, plotW, rh); }
+      if (p % 12 === 0) { g.fillStyle = col('--line'); g.fillRect(0, y + rh - 1, VZ.w, 1); g.fillStyle = col('--muted'); g.font = '11px ' + col('--mono'); g.fillText(noteName(p), 8, y + rh / 2); }
+    }
+    if (drumH) { g.fillStyle = col('--line'); g.fillRect(0, top + keysH, VZ.w, 1); g.fillStyle = col('--muted'); g.fillText('drums', 8, top + keysH + drumH / 2); }
+    for (let i = i0; i < list.length && list[i].t <= end; i++) {
+      const e = list[i], L = VZ.laneOf.get(e.srcs.values().next().value); if (!L) continue; // srcs is a Set
+      const x = X(e.t);
+      if (e.drum) { const k = DRUM_NAMES.indexOf(e.drum); vizNote(g, x, top + keysH + 4 + k * (drumH - 8) / DRUM_NAMES.length, bw, Math.max(2, (drumH - 8) / DRUM_NAMES.length), e, L, pos, flash, light); }
+      else vizNote(g, x, top + (VZ.hi - e.p) * rh, bw, Math.max(2, rh - 1), e, L, pos, flash, light);
+    }
+  }
+  // playhead
+  g.fillStyle = col('--accent'); g.fillRect(X(pos) - 1, 0, 2, VZ.h);
+}
+function vizNote(g, x, y, w, h, e, L, pos, flash, light) {
+  if (x + w < VZ.labelW) return;
+  const on = audible(e.srcs), age = pos - e.t;
+  const hot = on && age >= 0 && age < flash ? 1 - age / flash : 0;
+  const a = on ? 0.45 + 0.55 * (e.v / 127) : 0.18;
+  g.fillStyle = on ? vizColor(L.color, light, a) : 'rgba(128,128,128,' + a + ')';
+  g.fillRect(Math.max(VZ.labelW, x), y, w, h);
+  if (hot) { g.fillStyle = 'rgba(255,255,255,' + (0.75 * hot).toFixed(3) + ')'; g.fillRect(Math.max(VZ.labelW, x) - 1, y - 1, w + 2, h + 2); }
+}
+function vizFrame() { VZ.raf = 0; vizDraw(); if (P.playing) VZ.raf = requestAnimationFrame(vizFrame); }
+function vizStart() { if (!VZ.raf) VZ.raf = requestAnimationFrame(vizFrame); }
+function vizSetMode(m) {
+  VZ.mode = m; localStorage.setItem('minstrel.vizMode', m);
+  $('vizLanes').setAttribute('aria-pressed', String(m === 'lanes')); $('vizRoll').setAttribute('aria-pressed', String(m === 'roll'));
+  vizResize();
+}
+
+// =====================================================================
 // Preview (WebAudio)
 // =====================================================================
 const VOICES = {
@@ -2040,7 +2186,7 @@ function previewPlay(from) {
   P.list = S.result.preview; P.end = S.result.durationMs / 1000;
   P.idx = firstAt(P.list, from); P.t0 = P.ctx.currentTime + 0.08 - from; P.playing = true; P.pos = from;
   hlClear();
-  P.timer = setInterval(previewTick, 40); previewTick(); hlStart();
+  P.timer = setInterval(previewTick, 40); previewTick(); hlStart(); vizStart();
   $('stop').disabled = false; $('play').textContent = 'Restart';
 }
 function previewTick() {
@@ -2098,11 +2244,12 @@ function previewStop() {
   P.timer = null; P.playing = false;
   silenceScheduled();
   $('stop').disabled = true; $('play').textContent = (P.pos || 0) > 0 ? 'Resume' : 'Play';
+  vizDraw();
 }
 /** Jump to t seconds; keeps playing if it was playing. */
 function previewSeek(t) {
   t = Math.max(0, Math.min(t, P.end || 0));
-  if (P.playing) previewPlay(t); else { P.pos = t; showPos(t); $('play').textContent = t > 0 ? 'Resume' : 'Play'; }
+  if (P.playing) previewPlay(t); else { P.pos = t; showPos(t); $('play').textContent = t > 0 ? 'Resume' : 'Play'; vizDraw(); }
 }
 
 // =====================================================================
@@ -2144,6 +2291,7 @@ function runConvert() {
   $('gridInfo').textContent = o.grid === 'auto' ? '→ ' + R.grid.label : '';
   ['copy', 'dl', 'share'].forEach(id => $(id).disabled = false);
   $('play').disabled = !R.preview.length;
+  vizBuild();
   P.end = R.durationMs / 1000; P.pos = Math.min(at, P.end);
   $('seek').max = P.end.toFixed(1); $('seek').disabled = !R.preview.length;
   if (wasPlaying && R.preview.length) previewPlay(P.pos); else { silenceScheduled(); showPos(P.pos); $('stop').disabled = true; }
@@ -2231,8 +2379,8 @@ function renderTracks() {
     pr.addEventListener('dblclick', () => { t.ui.pan = null; showPan(); scheduleConvert(); });
     t.showPan = showPan; showPan();
     pw.append(pr, pl); td(pw);
-    td(cb(t.ui.solo, v => { t.ui.solo = v; }));
-    td(cb(t.ui.mute, v => { t.ui.mute = v; }));
+    td(cb(t.ui.solo, v => { t.ui.solo = v; vizDraw(); }));
+    td(cb(t.ui.mute, v => { t.ui.mute = v; vizDraw(); }));
     t.row = tr;
     tb.appendChild(tr);
   }
@@ -2302,6 +2450,18 @@ $('vol').addEventListener('input', () => {
   try { localStorage.setItem('minstrel.previewVolume', $('vol').value); } catch (e) {}
 });
 $('stop').addEventListener('click', previewStop);
+$('vizLanes').addEventListener('click', () => vizSetMode('lanes'));
+$('vizRoll').addEventListener('click', () => vizSetMode('roll'));
+$('vizZoom').value = VZ.secs; $('vizZoomVal').textContent = VZ.secs + ' s';
+$('vizZoom').addEventListener('input', () => { VZ.secs = +$('vizZoom').value; $('vizZoomVal').textContent = VZ.secs + ' s'; localStorage.setItem('minstrel.vizZoom', VZ.secs); vizDraw(); });
+$('viz').addEventListener('click', e => {
+  const r = $('viz').getBoundingClientRect(), x = e.clientX - r.left;
+  if (x < VZ.labelW || !P.end) return;
+  const start = previewPos() - VZ.secs * 0.25;
+  previewSeek(start + (x - VZ.labelW) / (VZ.w - VZ.labelW) * VZ.secs);
+});
+new ResizeObserver(() => vizResize()).observe($('vizWrap'));
+vizSetMode(VZ.mode);
 
 function flash(msg) { $('status').textContent = msg; clearTimeout(flash.t); flash.t = setTimeout(() => $('status').textContent = '', 3500); }
 async function copyText(s) {
