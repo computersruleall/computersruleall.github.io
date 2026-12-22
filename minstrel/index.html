@@ -30,6 +30,10 @@ main { max-width: 1280px; margin: 0 auto; padding: 8px 24px 40px; display: grid;
   color: var(--muted); transition: border-color .15s, background .15s; }
 #drop.over { border-color: var(--accent); background: var(--panel2); }
 #drop b { color: var(--text); }
+#scoreIn { margin-top: 10px; }
+#scoreIn summary { cursor: pointer; color: var(--muted); }
+#scoreText { width: 100%; box-sizing: border-box; margin: 8px 0; font: 12px/1.4 ui-monospace, Consolas, monospace;
+  background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 8px; }
 #fileinfo { margin-top: 8px; color: var(--muted); font-size: 13px; }
 .opts { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px 18px; }
 .opt { display: flex; flex-direction: column; gap: 4px; }
@@ -95,8 +99,13 @@ details summary { cursor: pointer; font-weight: 600; }
 </header>
 <main>
   <section class="card">
-    <div id="drop" tabindex="0"><b>Drop a .mid file here</b> or click to choose one
-      <input type="file" id="file" accept=".mid,.midi,audio/midi,audio/x-midi" class="hide"></div>
+    <div id="drop" tabindex="0"><b>Drop a .mid or .mns file here</b> or click to choose one
+      <input type="file" id="file" accept=".mid,.midi,.mns,.txt,audio/midi,audio/x-midi,text/plain" class="hide"></div>
+    <details id="scoreIn"><summary>Or edit an existing score: paste its text or share code</summary>
+      <textarea id="scoreText" rows="6" spellcheck="false" placeholder="Paste score text, or a share code (MNS1:...)"></textarea>
+      <div class="row"><button id="scoreLoad" type="button">Load score</button>
+        <span class="muted">Tracks, instruments, volume and pan can then be changed and the score exported again.</span></div>
+    </details>
     <div id="fileinfo">No file loaded.</div>
   </section>
 
@@ -796,7 +805,7 @@ const eqSt = (a, b) => a.oct === b.oct && a.dur === b.dur && a.vel === b.vel && 
 function emitItem(it, st, out, C) {
   if (it.rest) { out.push('r' + (st.dur === it.len ? '' : C.dur(it.len))); st.dur = it.len; return; }
   if (C.velOn) {
-    if (st.vel == null || Math.abs(it.vel - st.vel) >= 8) { out.push('{vel ' + it.vel + '}'); st.vel = it.vel; }
+    if (st.vel == null || Math.abs(it.vel - st.vel) >= C.velStep) { out.push('{vel ' + it.vel + '}'); st.vel = it.vel; }
     it.pv = st.vel;
   } else it.pv = 80;
   const hasMel = it.notes.some(n => typeof n.key === 'number');
@@ -1050,7 +1059,8 @@ function convertCore(M, tracks, o, fileName) {
   // With velocity output off, a track whose volume was changed still gets one {vel N} (base 80, the score default).
   const mix = o.ccMix ? channelMix(M) : null;
   const anyVol = inc.some(t => (t.ui.vol ?? 100) !== 100) || !!mix;
-  const C = { L, velOn: !!o.vel || anyVol, dur: durEncoder(L) };
+  // velStep: a {vel} is written when the velocity moves by this much (8 for MIDI files; 1 for a loaded score, whose velocities are already final)
+  const C = { L, velOn: !!o.vel || anyVol, velStep: o.velStep || 8, dur: durEncoder(L) };
   const warnings = [];
 
   // ---- output track specs ----
@@ -1331,7 +1341,7 @@ function parseMns(text) {
     const T = tracks.get(name);
     const toks = expandRep(expandPh(T.tokens, 0));
     const st = { beat: 0, oct: 4, dur: 1, vel: 80, tr: 0 };
-    const evs = [];
+    const evs = [], bars = [];
     let since = 0, firstBar = true;
     const check = strictish => {
       if (barLen == null) { since = 0; return; }
@@ -1345,7 +1355,7 @@ function parseMns(text) {
     const vAcc = (acc) => Math.max(1, Math.min(127, st.vel + (acc === '!' ? 20 : acc === '?' ? -30 : 0)));
     for (let i = 0; i < toks.length; i++) {
       const t = toks[i]; let m;
-      if (t === '|' || t === '§') { check(); continue; }
+      if (t === '|' || t === '§') { check(); if (st.beat > 1e-9) bars.push(st.beat); continue; }
       if (t[0] === '{') {
         const c = t.slice(1, -1).trim().split(/\s+/);
         if (c[0] === 't') {
@@ -1391,7 +1401,7 @@ function parseMns(text) {
       }
       errors.push(name + ': unknown token ' + t);
     }
-    res.tracks.push({ name, inst: T.inst, events: evs, endBeat: st.beat });
+    res.tracks.push({ name, inst: T.inst, events: evs, endBeat: st.beat, bars });
   }
   tempo.sort((a, b) => a.beat - b.beat || a.ord - b.ord);
   const tmap = [];
@@ -1519,6 +1529,125 @@ async function decodeShareCode(code) {
   return await new Response(stream).text();
 }
 
+// ---- Loading an existing score back in (share code, .mns file or pasted text) ----
+// The score becomes a MIDI file (one MIDI track per score track, notes at their beats, the score's velocities,
+// tempo and time signature), so the track table, preview and export work exactly as for a MIDI file.
+const GM_OF_DRUM = { kick: 36, snare: 38, rim: 37, clap: 39, hat: 42, phat: 44, ohat: 46, tom1: 41, tom2: 47, tom3: 50,
+  crash: 49, ride: 51, cowbell: 56, tamb: 54, click: 33 };
+const SCORE_PPQ = 960;
+function scoreToMidi(P) {
+  const tk = b => Math.round(b * SCORE_PPQ);
+  const meta = (tick, type, bytes) => ({ tick, pri: -2, data: [0xFF, type, ...vlqBytes(bytes.length), ...bytes] });
+  const utf = str => [...new TextEncoder().encode(str)];
+  const tempoEv = (tick, bpm) => { const us = Math.round(60000000 / bpm); return meta(tick, 0x51, [(us >> 16) & 255, (us >> 8) & 255, us & 255]); };
+  const cond = [];
+  if (P.hdr.title) cond.push(meta(0, 0x03, utf(P.hdr.title)));
+  const tm = P.hdr.time && P.hdr.time.match(/^(\d+)\s*\/\s*(\d+)$/);
+  const sig = (tick, n, d) => meta(tick, 0x58, [n, Math.round(Math.log2(d)), 24, 8]);
+  if (tm) cond.push(sig(0, +tm[1], +tm[2]));
+  // The score has only the first time signature; later changes live in where its bar lines fall (union of all
+  // tracks, since a note held over a bar line hides it in that track). A bar of a new length is a new signature.
+  if (tm) {
+    const bars = [...new Set(P.tracks.flatMap(t => t.bars).map(b => Math.round(b * 1e6) / 1e6))].sort((a, b) => a - b);
+    let prev = 0, len = (+tm[1]) * 4 / (+tm[2]);
+    const isMultiple = (gap, l) => { const k = Math.round(gap / l); return k >= 1 && Math.abs(gap - k * l) < 1e-6; };
+    for (const b of bars) {
+      const gap = b - prev;
+      if (gap > 1e-6 && !isMultiple(gap, len)) {
+        len = gap;
+        const n4 = gap, n8 = gap * 2;
+        if (Math.abs(n4 - Math.round(n4)) < 1e-6) cond.push(sig(tk(prev), Math.round(n4), 4));
+        else if (Math.abs(n8 - Math.round(n8)) < 1e-6) cond.push(sig(tk(prev), Math.round(n8), 8));
+        else cond.push(sig(tk(prev), Math.max(1, Math.round(gap * 4)), 16));
+      }
+      prev = b;
+    }
+  }
+  for (const t of P.tempo) {
+    if (!t.ramp) { cond.push(tempoEv(tk(t.beat), t.bpm)); continue; }
+    const [to, len] = t.ramp, steps = Math.max(1, Math.round(len * 4)); // a tempo ramp becomes steps every 1/16 note
+    for (let i = 0; i < steps; i++) cond.push(tempoEv(tk(t.beat + len * i / steps), t.bpm + (to - t.bpm) * i / steps));
+    cond.push(tempoEv(tk(t.beat + len), to));
+  }
+  const out = [cond], tracks = [];
+  const MEL_CH = [0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15];
+  let mel = 0, clamped = 0;
+  for (const T of P.tracks) {
+    if (!T.events.length) continue;
+    const drum = T.events.some(e => e.keys.some(k => typeof k === 'string'));
+    const ch = drum ? 9 : MEL_CH[mel++ % MEL_CH.length];
+    const evs = [meta(0, 0x03, utf(T.name))];
+    for (const e of T.events) for (const k of e.keys) {
+      let p = typeof k === 'string' ? GM_OF_DRUM[k] : k;
+      if (p == null) continue;
+      if (p < 0 || p > 127) { clamped++; p = Math.max(0, Math.min(127, p)); }
+      const at = tk(e.beat);
+      evs.push({ tick: at, data: [0x90 | ch, p, e.vel] }, { tick: at + Math.max(1, tk(e.dur)), pri: -1, data: [0x80 | ch, p, 64] });
+    }
+    out.push(evs);
+    tracks.push({ name: T.name, inst: T.inst, drum });
+  }
+  return { buf: writeMidi(1, SCORE_PPQ, out), tracks, clamped };
+}
+/** What the MIDI form can't carry: each track's pan (restored on the track) and commands that are dropped. */
+function scoreExtras(text) {
+  text = text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+  const pans = new Map(), lost = new Set();
+  let cur = 'main';
+  for (const line of text.split(/\r?\n/)) {
+    const m = line.match(/^\s*track\s+(\S+)/);
+    if (m) { cur = m[1]; continue; }
+    for (const c of line.matchAll(/\{\s*(pan|inst|hold|nohold|cresc|dim)\b([^}]*)\}/g)) {
+      if (c[1] !== 'pan') { lost.add('{' + c[1] + '}'); continue; }
+      const v = parseInt(c[2], 10) || 0;
+      if (!pans.has(cur)) pans.set(cur, v); else if (pans.get(cur) !== v) lost.add('pan changes inside a track');
+    }
+  }
+  return { pans, lost: [...lost] };
+}
+const VALID_INSTS = new Set(VANILLA_IDS.flatMap(k => [k, toCustom(k, true)]));
+/** Puts each score track's own name, instrument and pan on the logical tracks built from scoreToMidi's file. */
+function applyScoreUi(tracks, X, ex) {
+  tracks.forEach((t, i) => {
+    const st = X.tracks[i]; if (!st) return;
+    t.ui.name = st.name;
+    if (st.inst && VALID_INSTS.has(st.inst)) { t.ui.inst = st.inst; t.autoInst = st.inst; t.autoWhy = 'named in the score'; }
+    const pan = ex.pans.get(st.name);
+    if (pan) t.ui.pan = pan;
+  });
+}
+async function loadScore(raw, label) {
+  const fail = msg => { $('fileinfo').textContent = msg; };
+  let text = String(raw || '').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').trim();
+  if (!text) return fail('The score is empty.');
+  if (/^MNS1:/.test(text)) {
+    if (typeof DecompressionStream === 'undefined') return fail('This browser cannot read share codes; use a current browser or paste the score text.');
+    try { text = await decodeShareCode(text.replace(/\s+/g, '')); }
+    catch (e) { return fail('That share code could not be read. Copy the whole code, from MNS1: to the end.'); }
+  }
+  let P;
+  try { P = parseMns(text); } catch (e) { return fail('Could not read the score: ' + e.message); }
+  if (P.errors.length) return fail('Could not read the score: ' + P.errors.slice(0, 3).join('; ') + (P.errors.length > 3 ? ' (and ' + (P.errors.length - 3) + ' more)' : '') + '.');
+  const X = scoreToMidi(P);
+  if (!X.tracks.length) return fail('The score has no notes.');
+  const ex = scoreExtras(text);
+  const named = X.tracks.some(t => t.inst && !isDrumInst(t.inst));
+  loadBuffer(X.buf, label, () => {
+    S.fromScore = true;
+    applyScoreUi(S.tracks, X, ex);
+    // the score already has its final velocities: re-running the loudness tools would change them again
+    $('normalize').checked = false; $('quietFloor').checked = false; $('squeeze').value = '0';
+    document.querySelector('input[name=mode][value=' + (named ? 'split' : 'one') + ']').checked = true;
+    $('title').value = P.hdr.title || '';
+  });
+  syncInstSelects();
+  const notes = S.tracks.reduce((a, t) => a + t.notes.length, 0);
+  $('fileinfo').textContent = label + ' — Minstrel score, ' + S.tracks.length + ' track(s), ' + notes + ' notes. ' +
+    'Loaded for editing; the loudness tools (Advanced) are off so its velocities stay as they are.' +
+    (ex.lost.length ? ' Not kept: ' + ex.lost.join(', ') + '.' : '') +
+    (X.clamped ? ' ' + X.clamped + ' note(s) outside the MIDI range were moved to its edge.' : '');
+}
+
 async function selfTest(opt = {}) {
   const files = [];
   if (S.midi && !opt.syntheticOnly) files.push({ name: S.fileName, M: S.midi, tracks: S.tracks });
@@ -1550,6 +1679,22 @@ async function selfTest(opt = {}) {
     lines.push('share code round trip: ' + (back === R.text ? 'OK' : 'MISMATCH') + ' (' + R.text.length + ' chars -> ' + code.length + ' chars)');
     if (back !== R.text) failed++;
   } catch (e) { lines.push('share code round trip: ERROR ' + e.message); failed++; }
+  // score -> MIDI -> score: loading an exported score and exporting it again with the same settings gives the same text
+  for (const f of files.slice(-4)) {
+    try {
+      const o = { ...readOptsDefaults(), mode: 'split', normalize: false, quietFloor: false, squeeze: '0', title: f.name };
+      const R = convertCore(f.M, f.tracks, o, f.name);
+      o.velStep = 1; // as loadScore does
+      const X = scoreToMidi(parseMns(R.text)), M2 = parseMidi(X.buf), t2 = buildLogical(M2);
+      t2.forEach(t => t.ui = defaultUi(t)); applyScoreUi(t2, X, scoreExtras(R.text));
+      const R2 = convertCore(M2, t2, o, f.name);
+      cases++;
+      if (R2.text !== R.text) {
+        failed++; const a = R.text.split('\n'), b = R2.text.split('\n'); const i = a.findIndex((l, k) => l !== b[k]);
+        lines.push('score round trip ' + f.name + ': MISMATCH at line ' + (i + 1) + ': ' + JSON.stringify(a[i]) + ' vs ' + JSON.stringify(b[i]));
+      } else lines.push('score round trip ' + f.name + ': OK');
+    } catch (e) { cases++; failed++; lines.push('score round trip ' + f.name + ': ERROR ' + e.message); }
+  }
   const summary = 'selfTest: ' + cases + ' conversions, ' + failed + ' failed, ' + totalErr + ' mismatches\n' + lines.join('\n');
   (failed ? console.warn : console.log)(summary);
   return { cases, failed, mismatches: totalErr, summary };
@@ -1975,7 +2120,7 @@ function readOpts() {
     mode: document.querySelector('input[name=mode]:checked').value,
     keepDrums: $('keepDrums').checked, mergedInst: $('mergedInst').value, grid: $('grid').value,
     vel: $('vel').checked, ccMix: $('ccMix').checked, ccPan: $('ccPan').checked, normalize: $('normalize').checked, quietFloor: $('quietFloor').checked, squeeze: $('squeeze').value, maxChord: +$('maxChord').value, policy: $('policy').value,
-    compress: $('compress').checked, splitBars: $('splitBars').checked,
+    compress: $('compress').checked, splitBars: $('splitBars').checked, velStep: S.fromScore ? 1 : 8,
     title: $('title').value.trim() || $('title').placeholder,
   };
 }
@@ -2055,7 +2200,7 @@ function renderTracks() {
     td(cb(t.ui.include, v => { t.ui.include = v; tr.classList.toggle('off', !v); scheduleConvert(); }));
     const nm = document.createElement('input'); nm.type = 'text'; nm.value = t.ui.name; nm.title = t.name;
     nm.addEventListener('input', () => { t.ui.name = nm.value; scheduleConvert(); }); td(nm);
-    td(t.isDrum ? 'Drum kit (ch 10)' : (t.prog + 1) + ' ' + GM[t.prog]);
+    td(S.fromScore ? '—' : t.isDrum ? 'Drum kit (ch 10)' : (t.prog + 1) + ' ' + GM[t.prog]); // a loaded score has no GM programs
     td(String(t.notes.length)).className = 'num';
     td(t.isDrum ? '—' : noteName(t.lo) + '–' + noteName(t.hi)).className = 'num';
     const sel = document.createElement('select');
@@ -2092,12 +2237,12 @@ function renderTracks() {
     tb.appendChild(tr);
   }
 }
-function loadBuffer(buf, fileName) {
+function loadBuffer(buf, fileName, prep) {
   let M;
   try { M = parseMidi(buf); }
   catch (e) { $('fileinfo').textContent = 'Could not read ' + fileName + ': ' + e.message; return; }
   previewStop(); P.pos = 0;
-  S.midi = M; S.fileName = fileName;
+  S.midi = M; S.fileName = fileName; S.fromScore = false;
   S.tracks = buildLogical(M); S.tracks.forEach(t => { t.ui = defaultUi(t); const fp = filePan(M, t); t.filePan = fp.pan; t.panMoves = fp.moves; });
   autoPickInstruments(S.tracks); S.tracks.forEach(t => t.autoInst = t.ui.inst);
   const base = fileName.replace(/\.(mid|midi|rmi)$/i, '');
@@ -2105,12 +2250,23 @@ function loadBuffer(buf, fileName) {
   const tname = (M.format === 1 && t0 && !t0.notes.length && t0.name) ? t0.name : '';
   $('title').value = ''; $('title').placeholder = tname || base;
   const notes = S.tracks.reduce((a, t) => a + t.notes.length, 0);
+  if (prep) prep();
   $('fileinfo').textContent = fileName + ' — format ' + M.format + ', ' + M.tracks.length + ' MIDI track(s), ' + M.ppq + ' ticks/quarter, ' +
     S.tracks.length + ' part(s) with notes, ' + notes + ' notes' + (M.tempos.length > 1 ? ', ' + M.tempos.length + ' tempo events' : '') + '.';
   renderTracks();
   runConvert();
 }
-function loadFile(f) { if (!f) return; const r = new FileReader(); r.onload = () => loadBuffer(r.result, f.name); r.readAsArrayBuffer(f); }
+function loadFile(f) {
+  if (!f) return;
+  const r = new FileReader();
+  r.onload = () => {
+    const u8 = new Uint8Array(r.result, 0, Math.min(4, r.result.byteLength)), magic = String.fromCharCode(...u8);
+    if (magic === 'MThd' || magic === 'RIFF') loadBuffer(r.result, f.name);
+    else loadScore(new TextDecoder('utf-8').decode(r.result), f.name); // a .mns (or any text) file
+  };
+  r.readAsArrayBuffer(f);
+}
+$('scoreLoad').addEventListener('click', () => loadScore($('scoreText').value, 'Pasted score'));
 
 const drop = $('drop');
 drop.addEventListener('click', () => $('file').click());
