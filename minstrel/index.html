@@ -32,6 +32,12 @@ main { max-width: 1280px; margin: 0 auto; padding: 8px 24px 40px; display: grid;
 #drop b { color: var(--text); }
 #scoreIn { margin-top: 10px; }
 .cardhead { flex-wrap: wrap; gap: 8px; }
+#vizBox > summary { list-style: none; cursor: pointer; }
+#vizBox > summary::-webkit-details-marker { display: none; }
+#vizBox > summary h2::before { content: '▸'; display: inline-block; width: 1.1em; color: var(--muted); transition: transform .15s; }
+#vizBox[open] > summary h2::before { transform: rotate(90deg); }
+#vizBox:not([open]) .vizctl { display: none; }
+#vizBox[open] > summary { margin-bottom: 10px; }
 .vizctl { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
 .seg { display: inline-flex; }
 .seg .toggle { border-radius: 0; }
@@ -191,15 +197,17 @@ details summary { cursor: pointer; font-weight: 600; }
   </div>
 
   <section class="card" id="vizCard" hidden>
-    <div class="cardhead"><h2>Notes</h2>
+    <details id="vizBox" open>
+    <summary class="cardhead"><h2>Notes</h2>
       <div class="vizctl">
         <div class="seg" role="group" aria-label="Note view">
           <button type="button" id="vizLanes" class="toggle" aria-pressed="true" title="One lane per track, each fitted to that track's own range">Track lanes</button><button type="button" id="vizRoll" class="toggle" aria-pressed="false" title="Every track on one keyboard, coloured by track">Piano roll</button>
         </div>
         <label class="vol">Zoom <input type="range" id="vizZoom" min="3" max="40" step="1" value="12" aria-label="Seconds shown"><span id="vizZoomVal">12 s</span></label>
-      </div></div>
+      </div></summary>
     <div id="vizWrap"><canvas id="viz" aria-label="Notes of the converted score along a timeline; click to jump"></canvas></div>
     <p class="muted small" style="margin:6px 0 0">Note blocks don't sustain in game, so notes are drawn as short blocks at the moment they sound. Click the timeline to jump; muted tracks are greyed out.</p>
+    </details>
   </section>
 
   <section class="card">
@@ -1769,7 +1777,7 @@ function vizResize() {
 function vizFirst(list, t) { let a = 0, b = list.length; while (a < b) { const m = (a + b) >> 1; if (list[m].t < t) a = m + 1; else b = m; } return a; }
 function vizDraw() {
   const c = $('viz'), g = c.getContext('2d');
-  if (!VZ.list || !VZ.list.length || !VZ.w) return;
+  if (!VZ.list || !VZ.list.length || !VZ.w || !$('vizBox').open) return; // closed: draw nothing
   const cs = getComputedStyle(document.documentElement), col = k => cs.getPropertyValue(k).trim();
   const light = matchMedia('(prefers-color-scheme: light)').matches;
   g.setTransform(VZ.dpr, 0, 0, VZ.dpr, 0, 0);
@@ -2461,6 +2469,14 @@ $('viz').addEventListener('click', e => {
   previewSeek(start + (x - VZ.labelW) / (VZ.w - VZ.labelW) * VZ.secs);
 });
 new ResizeObserver(() => vizResize()).observe($('vizWrap'));
+// open/closed is remembered; closed draws nothing (the wrap has no width then, so vizDraw returns at once)
+if (localStorage.getItem('minstrel.vizOpen') === 'closed') $('vizBox').open = false;
+$('vizBox').addEventListener('toggle', () => {
+  localStorage.setItem('minstrel.vizOpen', $('vizBox').open ? 'open' : 'closed');
+  if ($('vizBox').open) { vizResize(); if (P.playing) vizStart(); }
+});
+// the view buttons and zoom sit in the summary row: clicking them must not open/close the section
+$('vizBox').querySelector('.vizctl').addEventListener('click', e => e.preventDefault());
 vizSetMode(VZ.mode);
 
 function flash(msg) { $('status').textContent = msg; clearTimeout(flash.t); flash.t = setTimeout(() => $('status').textContent = '', 3500); }
